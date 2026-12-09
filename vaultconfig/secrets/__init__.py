@@ -1,4 +1,10 @@
-from .api import CreateOnlySecretStore, FileVaultInfo, SecretBackendInfo, SecretStore
+from .api import (
+    CreateOnlySecretStore,
+    FileVaultInfo,
+    ListableSecretStore,
+    SecretBackendInfo,
+    SecretStore,
+)
 from .crypto import DEFAULT_MIN_PASSPHRASE_LENGTH
 from .encrypted_file import FileVault
 from .keyring_store import KeyringVault
@@ -21,6 +27,7 @@ __all__ = [
     "FileVault",
     "FileVaultInfo",
     "KeyringVault",
+    "ListableSecretStore",
     "SecretBackendInfo",
     "SecretExistsError",
     "SecretNotFoundError",

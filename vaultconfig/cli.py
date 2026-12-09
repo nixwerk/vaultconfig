@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.table import Table
 
 from vaultconfig._version import __version__
+from vaultconfig.agent_cli import agent_cli
 from vaultconfig.config import ConfigManager
 from vaultconfig.env_export import (
     build_env_vars,
@@ -29,6 +30,7 @@ from vaultconfig.formats import (
     supported_formats,
 )
 from vaultconfig.io import dump_mapping, load_mapping_file
+from vaultconfig.secret_cli import secret_cli
 
 console = Console()
 
@@ -83,6 +85,10 @@ def _get_config_dir(config_dir: str | None) -> Path:
 @click.version_option(version=__version__, prog_name="vaultconfig")
 def main() -> None:
     """VaultConfig - Secure configuration management with encryption support."""
+
+
+main.add_command(secret_cli)
+main.add_command(agent_cli)
 
 
 @main.command()

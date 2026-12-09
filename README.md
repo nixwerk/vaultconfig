@@ -20,6 +20,9 @@ files.
 - Store opaque secrets separately with a passphrase-protected `FileVault` or an optional
   OS-backed `KeyringVault`.
 
+- Manage FileVault secrets through a locked-on-startup local agent and inject them into
+  child processes without argv substitution.
+
 ## Installation
 
 VaultConfig requires Python 3.10 or later.
@@ -105,6 +108,18 @@ existing vault. The value is a character count, and the 4096 UTF-8-byte limit is
 unchanged. Argon2id slows offline guessing but does not make a low-entropy passphrase
 equivalent to a longer one. The Argon2id policy remains 2 operations and 64 MiB, with no
 V2 format change.
+
+## Local secret agent
+
+The CLI can manage FileVault secrets and serve them through a same-user private Unix
+socket. The agent starts locked and requires a manual passphrase unlock. `secret run`
+resolves all requested secrets before starting a child and injects only through
+explicitly requested environment variables, stdin, file descriptors, or temporary
+runtime files. It does not use a shell or put secrets in child arguments.
+
+See the [secret CLI guide](docs/secrets.md), [security guide](docs/security.md), and
+[agent deployment guide](docs/agent.md) for setup, disclosure boundaries, and recovery
+limits.
 
 ## Security boundaries
 

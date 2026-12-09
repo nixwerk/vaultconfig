@@ -7,13 +7,18 @@ section: runtime_view
 title: Runtime View
 order: 60
 status: accepted
-version: 2
+version: 4
 body_format: markdown
 source_refs:
   - vaultconfig/config.py
   - vaultconfig/cli.py
   - vaultconfig/secrets/encrypted_file.py
   - vaultconfig/secrets/fileio.py
+  - vaultconfig/agent/server.py
+  - vaultconfig/agent/runtime.py
+  - vaultconfig/agent/protocol.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secret_fd_exec.py
 ---
 
 1. **Load a configuration.** `ConfigManager` resolves the configured name and extension,
@@ -27,3 +32,10 @@ source_refs:
    modifying operation checks under the vault lock that the file still matches the
    unlocked session's snapshot, writes a new encrypted envelope by atomic replacement,
    and rejects stale sessions. Leaving the context closes the session.
+4. **Unlock an agent session.** The POSIX agent starts locked. An operator enters a
+   passphrase manually; the agent keeps the open session in memory and expires it only
+   when a configured TTL elapses or an explicit lock, stop, or process exit occurs.
+5. **Run with secrets.** The CLI resolves every requested name before starting the
+   child, then injects only requested channels. Environment variables, stdin, anonymous
+   descriptors, and optional runtime files are supported without shell or argv
+   substitution. The runner forwards common signals and propagates child status.

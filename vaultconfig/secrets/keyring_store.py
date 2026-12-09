@@ -156,7 +156,7 @@ class KeyringVault:
                 "backend-locked",
             ) from None
 
-        if isinstance(priority, (int, float)) and priority <= 0:
+        if isinstance(priority, int | float) and priority <= 0:
             reason = (
                 "backend-locked"
                 if type(backend).__module__ in _ACCEPTABLE_BACKEND_MODULES
@@ -167,7 +167,7 @@ class KeyringVault:
                 reason,
             )
         is_supported_backend = type(backend).__module__ in _ACCEPTABLE_BACKEND_MODULES
-        if not is_supported_backend or not isinstance(priority, (int, float)):
+        if not is_supported_backend or not isinstance(priority, int | float):
             raise _KeyringUnavailable(
                 "configured keyring backend is not an accepted OS keyring",
                 "backend-rejected",

@@ -143,6 +143,11 @@ class _UnlockedFileVault:
         assert self._secrets is not None
         return self._secrets.get(name)
 
+    def list_secrets(self) -> list[str]:
+        self._ensure_open()
+        assert self._secrets is not None
+        return sorted(self._secrets)
+
     def create_secret(self, name: str, value: str) -> None:
         self._ensure_open()
         self._validate_name(name)

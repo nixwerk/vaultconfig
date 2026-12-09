@@ -185,3 +185,96 @@ automatic migration or bulk import. To move a value, decrypt the V1 configuratio
 the existing API, select the intended secret explicitly, create and verify a separate V2
 vault, and retain a protected backup of the V1 file. Password obscuring through
 `vaultconfig.obscure` is not encryption and is not a secret-storage backend.
+
+## CLI vault profiles and secret management
+
+The CLI keeps vault selection metadata separate from the encrypted V2 file. A profile
+contains a name, backend, path, and optional agent setting. It never contains a
+passphrase or secret value. For example, create a vault at an explicit path, then add a
+profile to `~/.config/vaultconfig/vaults.toml`:
+
+```bash
+vaultconfig secret init --vault-file /volume1/private/vaultconfig/backup.vault
+```
+
+```toml
+[backup]
+backend = "file"
+path = "/volume1/private/vaultconfig/backup.vault"
+agent = true
+```
+
+Create and update entries without passing their values as command-line arguments:
+
+```bash
+vaultconfig secret create --vault backup github/personal
+vaultconfig secret set --vault backup github/personal
+printf '%s' "$VALUE" | vaultconfig secret set --vault backup github/personal --stdin
+vaultconfig secret set --vault backup github/personal --fd 3 3<secret-source
+```
+
+Without `--stdin` or `--fd`, the CLI prompts for the value without echoing it. `create`
+refuses to replace an existing entry; `set` replaces it. `secret get NAME` reports
+whether a value exists without printing it. discloses the value to stdout. `list` prints
+names, `inspect` prints non-secret vault metadata, and `passwd` changes the passphrase
+by prompting for the current and new passphrases. A lost FileVault passphrase cannot be
+reset or recovered.
+
+## Local agent lifecycle
+
+The optional POSIX agent starts locked and keeps no passphrase. Start it, unlock a named
+profile interactively, and lock it when work is complete:
+
+```bash
+vaultconfig agent start --background
+vaultconfig agent unlock backup --ttl 8h
+vaultconfig agent status
+vaultconfig agent lock
+vaultconfig agent stop
+```
+
+The default TTL is `0`, which means no automatic expiry. The agent has a private
+same-user Unix socket, no TCP or HTTP listener, and performs no automatic unlock.
+`--agent-required` makes `secret get` and `secret run` fail immediately when the agent
+is unavailable or locked. They do not prompt or fall back to a direct FileVault read.
+Agent authorization is by OS user, not by process or secret. Use a dedicated OS account
+when credentials must be isolated from unrelated workloads. See {doc}`agent` for service
+and Synology deployment guidance.
+
+## Inject secrets into a child process
+
+`secret run` resolves every requested secret before creating the child. It inherits the
+current environment and changes only the requested variables. It does not use a shell,
+accepts no secret argv substitution, and propagates the child's exit status. Choose an
+injection channel that the target program supports:
+
+```bash
+vaultconfig secret run --vault backup --agent-required \
+    --env GH_TOKEN=github/personal -- github-backup
+vaultconfig secret run --vault backup --agent-required \
+    --stdin imap/password -- mbsync -a
+vaultconfig secret run --vault backup --agent-required \
+    --fd 3=signing/key -- signer
+```
+
+Environment variables are visible to the child and may be exposed by process inspection,
+descendants, or diagnostic tools. Stdout retrieval is also a deliberate disclosure
+boundary. File-descriptor injection uses an anonymous memory-backed file on platforms
+that support it. Only one secret can own stdin in a `secret run` invocation.
+
+Some programs require a filesystem path. `--runtime-file NAME=secret` creates an
+exclusive random file with mode `0600` in the verified private runtime directory, sets
+`NAME` to its path, and unlinks it after child termination. For example:
+
+```bash
+vaultconfig secret run --vault backup --agent-required \
+    --runtime-file TOKEN_FILE=chatgpt/session \
+    --require-volatile-runtime -- exporter
+```
+
+`--require-volatile-runtime` succeeds only on Linux when `/proc/self/mountinfo` verifies
+the runtime directory is on `tmpfs` or `ramfs`. It fails closed when verification is
+unavailable. Runtime-file cleanup is best effort. Unlinking is not secure deletion.
+Without `--require-volatile-runtime`, the file may have been stored on persistent media.
+VaultConfig also cannot guarantee secure memory erasure. Secret values exist in process
+memory and are delivered to the child, which may retain, log, or transmit them.

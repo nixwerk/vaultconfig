@@ -97,6 +97,59 @@ Password prompts and password-related environment variables are described in
 
 ## Command groups
 
+## FileVault secrets and local agent
+
+`secret init` creates an empty V2 FileVault. Use `--vault-file PATH` for an explicit
+path or `--vault NAME` for a metadata-only profile in `vaults.toml`. `secret create`
+refuses to replace an existing name, while `secret set` may replace it. Values are
+entered at a hidden prompt by default, or supplied through `--stdin` or `--fd FD`.
+Secret values are not accepted as positional or option arguments.
+
+`secret get NAME` checks for the named secret without printing its value. Add `--stdout`
+only when the receiving command or pipeline should receive the value. Add
+`--agent-required` to fail immediately if the local agent is unavailable or locked. That
+mode never prompts and never falls back to opening FileVault directly. `secret list`,
+`secret inspect`, `secret delete`, and `secret passwd` list names, report non-secret
+vault metadata, delete entries, and change the vault passphrase.
+
+The local agent commands are:
+
+```bash
+vaultconfig agent start --background
+vaultconfig agent unlock backup --ttl 8h
+vaultconfig agent status
+vaultconfig agent lock
+vaultconfig agent stop
+```
+
+The agent starts locked. `unlock` prompts for the passphrase. `--ttl 0` disables the
+session expiry timer. `lock` locks all vault sessions, and `stop` locks sessions before
+stopping the agent. The agent uses a private Unix socket and has no TCP or HTTP
+listener.
+
+`secret run` resolves every requested secret before creating the child process. It never
+uses a shell and does not substitute secrets into arguments:
+
+```bash
+vaultconfig secret run --vault backup --agent-required \
+    --env GH_TOKEN=github/personal -- github-backup
+vaultconfig secret run --vault backup --stdin imap/password -- mbsync -a
+vaultconfig secret run --vault backup --fd 3=signing/key -- signer
+vaultconfig secret run --vault backup \
+    --runtime-file TOKEN_FILE=chatgpt/session --require-volatile-runtime -- exporter
+```
+
+Environment injection exposes the value in the child environment. Use stdin or a
+supported inherited file descriptor when the program accepts them. On supported POSIX
+systems, `--fd` uses an anonymous memory-backed descriptor. Runtime files are created
+with random names and mode `0600` under the private runtime directory, then unlinked
+after the child exits. Unlinking is not secure deletion. `--require-volatile-runtime`
+succeeds only when Linux mount information verifies that the runtime directory is on
+`tmpfs` or `ramfs`; it fails closed when that policy cannot be verified. See
+{doc}`secrets` and {doc}`security` for limits and recovery behavior.
+
+See {doc}`agent` for profiles, lifecycle details, and deployment guidance.
+
 | Command                                    | Purpose                                                |
 | ------------------------------------------ | ------------------------------------------------------ |
 | `init`, `create`, `set`, `unset`, `delete` | Create and change configuration files and values       |
@@ -109,5 +162,6 @@ Password prompts and password-related environment variables are described in
 | `copy`, `rename`                           | Copy or rename a configuration                         |
 | `validate`                                 | Validate a configuration against a YAML or JSON schema |
 | `obscure generate-key`                     | Generate a custom key for reversible obscuring         |
+| `secret`, `agent`                          | Manage FileVault secrets and the local secret agent    |
 
 For the exact options and defaults, use the CLI help for each command.

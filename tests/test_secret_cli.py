@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from vaultconfig.cli import main
+from vaultconfig.secrets import FileVault
+
+PASSPHRASE = "a sufficiently long passphrase"
+
+
+def _initialized_vault(
+    path: Path, name: str = "token", value: str = "old-value"
+) -> None:
+    vault = FileVault(path)
+    vault.initialize(PASSPHRASE)
+    with vault.open(PASSPHRASE) as store:
+        store.create_secret(name, value)
+
+
+def test_secret_init_prompts_for_passphrase_without_echoing_it(tmp_path: Path) -> None:
+    path = tmp_path / "vault.vault"
+    result = CliRunner().invoke(
+        main,
+        ["secret", "init", "--vault-file", str(path)],
+        input=f"{PASSPHRASE}\n{PASSPHRASE}\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Vault initialized." in result.output
+    assert PASSPHRASE not in result.output
+    assert path.exists()
+
+
+def test_create_uses_hidden_prompt_and_refuses_existing_secret(tmp_path: Path) -> None:
+    path = tmp_path / "vault.vault"
+    _initialized_vault(path)
+    runner = CliRunner()
+
+    created = runner.invoke(
+        main,
+        ["secret", "create", "new-token", "--vault-file", str(path)],
+        input=f"{PASSPHRASE}\nnew-value\n",
+    )
+    assert created.exit_code == 0, created.output
+    assert "new-value" not in created.output
+    with FileVault(path).open(PASSPHRASE) as store:
+        assert store.get_secret("new-token") == "new-value"
+
+    duplicate = runner.invoke(
+        main,
+        ["secret", "create", "token", "--vault-file", str(path)],
+        input=f"{PASSPHRASE}\nreplacement\n",
+    )
+    assert duplicate.exit_code != 0
+    assert "already exists" in duplicate.output
+    assert "replacement" not in duplicate.output
+    with FileVault(path).open(PASSPHRASE) as store:
+        assert store.get_secret("token") == "old-value"
+
+
+def test_set_reads_stdin_and_replaces_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "vault.vault"
+    _initialized_vault(path)
+    monkeypatch.setattr(
+        "vaultconfig.secret_cli._prompt_passphrase", lambda **kwargs: PASSPHRASE
+    )
+    result = CliRunner().invoke(
+        main,
+        ["secret", "set", "token", "--vault-file", str(path), "--stdin"],
+        input="replacement-value",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "replacement-value" not in result.output
+    with FileVault(path).open(PASSPHRASE) as store:
+        assert store.get_secret("token") == "replacement-value"
+
+
+def test_set_reads_from_file_descriptor(tmp_path: Path) -> None:
+    path = tmp_path / "vault.vault"
+    _initialized_vault(path)
+    read_fd, write_fd = os.pipe()
+    try:
+        os.write(write_fd, b"fd-secret")
+        os.close(write_fd)
+        result = CliRunner().invoke(
+            main,
+            ["secret", "set", "token", "--vault-file", str(path), "--fd", str(read_fd)],
+            input=f"{PASSPHRASE}\n",
+        )
+    finally:
+        os.close(read_fd)
+        try:
+            os.close(write_fd)
+        except OSError:
+            pass
+
+    assert result.exit_code == 0, result.output
+    assert "fd-secret" not in result.output
+    with FileVault(path).open(PASSPHRASE) as store:
+        assert store.get_secret("token") == "fd-secret"
+
+
+def test_delete_removes_existing_secret_and_reports_missing(tmp_path: Path) -> None:
+    path = tmp_path / "vault.vault"
+    _initialized_vault(path)
+    runner = CliRunner()
+
+    deleted = runner.invoke(
+        main,
+        ["secret", "delete", "token", "--vault-file", str(path)],
+        input=f"{PASSPHRASE}\n",
+    )
+    assert deleted.exit_code == 0, deleted.output
+    assert "Secret deleted." in deleted.output
+    with FileVault(path).open(PASSPHRASE) as store:
+        assert store.get_secret("token") is None
+
+    missing = runner.invoke(
+        main,
+        ["secret", "delete", "token", "--vault-file", str(path)],
+        input=f"{PASSPHRASE}\n",
+    )
+    assert missing.exit_code == 0, missing.output
+    assert "Secret not found." in missing.output
+
+
+def test_secret_set_does_not_offer_secret_value_argument() -> None:
+    result = CliRunner().invoke(main, ["secret", "set", "--help"])
+
+    assert result.exit_code == 0
+    assert "--value" not in result.output
+
+
+def test_secret_options_work_before_subcommand_and_profile_is_resolved(
+    tmp_path: Path,
+) -> None:
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    vault_path = tmp_path / "backup.vault"
+    _initialized_vault(vault_path)
+    (config_dir / "vaults.toml").write_text(
+        f'[backup]\npath = "{vault_path}"\nbackend = "file"\n',
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(
+        main,
+        [
+            "secret",
+            "--config-dir",
+            str(config_dir),
+            "--vault",
+            "backup",
+            "delete",
+            "missing",
+        ],
+        input=f"{PASSPHRASE}\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Secret not found." in result.output
+
+
+def test_get_is_non_disclosing_by_default_and_stdout_is_exact(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "vault.vault"
+    _initialized_vault(path, value="private-value")
+    runner = CliRunner()
+
+    checked = runner.invoke(
+        main,
+        ["secret", "get", "token", "--vault-file", str(path)],
+        input=f"{PASSPHRASE}\n",
+    )
+    assert checked.exit_code == 0, checked.output
+    assert checked.stdout == "Secret exists: yes\n"
+    assert "private-value" not in checked.output
+
+    revealed = runner.invoke(
+        main,
+        ["secret", "get", "token", "--vault-file", str(path), "--stdout"],
+        input=f"{PASSPHRASE}\n",
+    )
+    assert revealed.exit_code == 0, revealed.output
+    assert revealed.stdout == "private-value"
+    assert revealed.stderr
+
+
+def test_get_missing_secret_reports_presence_or_fails_for_stdout(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "vault.vault"
+    _initialized_vault(path)
+    runner = CliRunner()
+
+    checked = runner.invoke(
+        main,
+        ["secret", "get", "missing", "--vault-file", str(path)],
+        input=f"{PASSPHRASE}\n",
+    )
+    assert checked.exit_code == 0
+    assert checked.stdout == "Secret exists: no\n"
+
+    revealed = runner.invoke(
+        main,
+        ["secret", "get", "missing", "--vault-file", str(path), "--stdout"],
+        input=f"{PASSPHRASE}\n",
+    )
+    assert revealed.exit_code != 0
+    assert revealed.stdout == ""
+    assert "secret was not found" in revealed.stderr
+
+
+def test_list_shows_names_without_values_and_inspect_needs_no_unlock(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "vault.vault"
+    _initialized_vault(path, name="private-name", value="private-value")
+    with FileVault(path).open(PASSPHRASE) as store:
+        store.create_secret("another-name", "another-value")
+
+    listed = CliRunner().invoke(
+        main,
+        ["secret", "list", "--vault-file", str(path)],
+        input=f"{PASSPHRASE}\n",
+    )
+    assert listed.exit_code == 0, listed.output
+    assert listed.stdout.splitlines() == ["another-name", "private-name"]
+    assert "private-value" not in listed.output
+
+    inspected = CliRunner().invoke(
+        main, ["secret", "inspect", "--vault-file", str(path)]
+    )
+    assert inspected.exit_code == 0, inspected.output
+    assert "Entries: 2" in inspected.stdout
+    assert "private-name" not in inspected.output
+    assert "private-value" not in inspected.output
+
+
+def test_passwd_changes_file_vault_passphrase(tmp_path: Path) -> None:
+    path = tmp_path / "vault.vault"
+    _initialized_vault(path)
+    new_passphrase = "a different sufficiently long passphrase"
+    result = CliRunner().invoke(
+        main,
+        ["secret", "passwd", "--vault-file", str(path)],
+        input=f"{PASSPHRASE}\n{new_passphrase}\n{new_passphrase}\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Vault passphrase changed." in result.stdout
+    assert PASSPHRASE not in result.output
+    assert new_passphrase not in result.output
+    with FileVault(path).open(new_passphrase) as store:
+        assert store.get_secret("token") == "old-value"

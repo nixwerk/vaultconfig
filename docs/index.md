@@ -34,6 +34,8 @@ quickstart
 cli
 security
 secrets
+agent
+examples/synology-backup
 examples
 ```
 

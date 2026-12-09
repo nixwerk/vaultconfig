@@ -3,6 +3,9 @@
 These examples use APIs and commands included in VaultConfig. For complete behavior and
 security limits, see {doc}`quickstart`, {doc}`cli`, and {doc}`security`.
 
+For the dedicated-user Synology Task Scheduler pattern, see
+{doc}`examples/synology-backup`.
+
 ## Schema-marked sensitive configuration
 
 A schema must explicitly mark a value sensitive. That value is then obscured when saved

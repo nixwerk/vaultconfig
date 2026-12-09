@@ -33,3 +33,8 @@ class SecretStore(Protocol):
 @runtime_checkable
 class CreateOnlySecretStore(SecretStore, Protocol):
     def create_secret(self, name: str, value: str) -> None: ...
+
+
+@runtime_checkable
+class ListableSecretStore(SecretStore, Protocol):
+    def list_secrets(self) -> list[str]: ...

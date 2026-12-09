@@ -86,3 +86,42 @@ strings are not interchangeable. There is no automatic migration from a configur
 file or an obscured value into a secret store. Select each value deliberately, write it
 to the new store, verify it, and retain an appropriately protected backup before
 removing the original.
+
+## Local agent and process-runner boundaries
+
+The optional local agent is a POSIX service using a private Unix-domain socket. It has
+no TCP or HTTP listener. It starts locked after every start or reboot, stores no vault
+passphrase, and requires a manual `agent unlock`. `agent lock` clears the agent's active
+sessions and blocks future agent reads. It cannot revoke a secret that was already
+delivered to a child process.
+
+The socket is restricted to the current user, with peer-credential checks where the
+platform supports them. This is not a per-process or per-secret access-control system. A
+compromised process running as the same OS user is generally inside the trust boundary
+and may be able to use the socket or inspect memory subject to OS controls. Use a
+dedicated operating-system account when backup credentials must be isolated from coding
+tools or other workloads.
+
+`secret get` does not print a value unless `--stdout` is requested. Stdout can be
+captured by a terminal, shell, pipeline, or caller. `secret run --env NAME=secret`
+deliberately exposes the value in the child environment, where child and its descendants
+can read or copy it. Environment inspection and crash reporting may also disclose it.
+Prefer stdin or an inherited file descriptor when the target program supports them.
+File-descriptor injection uses an anonymous memory-backed file where supported.
+`secret run` resolves all requested values before starting the child, does not use a
+shell, and never substitutes secrets into argv.
+
+`secret run --runtime-file NAME=secret` writes an opt-in temporary file under the
+verified private runtime directory. The file is created exclusively with a random name,
+mode `0600`, and no symlink following, then unlinked after the child terminates.
+Unlinking does not securely erase data. Without `--require-volatile-runtime`, the
+directory may be on persistent storage. That option accepts only a Linux runtime
+directory whose containing mount is verified through `/proc/self/mountinfo` as `tmpfs`
+or `ramfs`; it fails closed if the platform or mount cannot be verified.
+
+VaultConfig does not guarantee secure deletion or secure memory erasure. Secret values
+and passphrases exist in process memory while in use, and Python cannot guarantee that
+immutable strings or copies have been zeroized. A child process may retain, log, or
+transmit values it receives. The V2 FileVault format is unchanged. Losing its passphrase
+makes the vault unrecoverable; keep a protected encrypted backup and store its
+passphrase separately.
