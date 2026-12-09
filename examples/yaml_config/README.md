@@ -294,7 +294,7 @@ For **real security**, use the encryption features:
 manager = ConfigManager(
     config_dir="configs",
     format="yaml",
-    password="your-encryption-password"  # Real encryption
+    password="your-encryption-password",  # Real encryption
 )
 ```
 
@@ -504,8 +504,8 @@ For more advanced usage, see:
 ## Learn More
 
 - [VaultConfig Documentation](../../README.md)
-- [API Reference](../../docs/api.rst)
-- [Security Guidelines](../../docs/security.rst)
+- [API Reference](../../docs/api.md)
+- [Security Guidelines](../../docs/security.md)
 - [TOML Examples](../toml_config/README.md)
 - [INI Examples](../ini_config/README.md)
 - [YAML Specification](https://yaml.org/spec/1.2.2/)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import os
 import socket
 import stat
@@ -15,6 +14,7 @@ from pathlib import Path
 from typing import cast
 
 from vaultconfig.agent.protocol import (
+    MAX_RESPONSE_FRAME_SIZE,
     MAX_TTL_SECONDS,
     PROTOCOL_VERSION,
     AgentProtocolError,
@@ -42,6 +42,8 @@ from vaultconfig.vault_profiles import (
     default_profiles_path,
     load_vault_profiles,
 )
+
+_CONNECTION_IO_TIMEOUT_SECONDS = 0.25
 
 
 class AgentServerError(Exception):
@@ -117,6 +119,7 @@ class AgentServer:
                         break
                     raise AgentServerError("agent socket failed") from None
                 with connection:
+                    connection.settimeout(_CONNECTION_IO_TIMEOUT_SECONDS)
                     self._serve_connection(connection)
         except Exception as error:
             self.startup_error = error
@@ -160,11 +163,15 @@ class AgentServer:
         except RuntimeDirectoryUnsafeError:
             self._send_error(connection, "permission_denied")
             return
-        except Exception:
+        except Exception:  # noqa: BLE001 - sanitize internal client errors
             self._send_error(connection, "internal_error")
             return
         try:
-            send_frame(connection, response)
+            send_frame(
+                connection,
+                response,
+                max_frame_size=MAX_RESPONSE_FRAME_SIZE,
+            )
         except AgentProtocolError:
             return
 
@@ -264,7 +271,7 @@ class AgentServer:
         for name in tuple(self._sessions):
             try:
                 self._lock_vault(name)
-            except Exception:
+            except Exception:  # noqa: BLE001 - continue cleanup for other sessions
                 self._sessions.pop(name, None)
 
     def _expire_sessions(self) -> None:
@@ -283,7 +290,11 @@ class AgentServer:
 
     def _send_error(self, connection: socket.socket, code: str) -> None:
         try:
-            send_frame(connection, self._failure(code))
+            send_frame(
+                connection,
+                self._failure(code),
+                max_frame_size=MAX_RESPONSE_FRAME_SIZE,
+            )
         except AgentProtocolError:
             pass
 
@@ -312,6 +323,12 @@ class AgentServer:
 
     @staticmethod
     def _acquire_instance_lock(path: Path) -> int:
+        if os.name != "posix":
+            raise AgentServerError("the local secret agent requires POSIX")
+        try:
+            import fcntl
+        except ImportError:
+            raise AgentServerError("the local secret agent requires POSIX") from None
         flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
         try:
             descriptor = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o600)

@@ -8,7 +8,8 @@ import struct
 from typing import NoReturn
 
 PROTOCOL_VERSION = 1
-MAX_FRAME_SIZE = 64 * 1024
+MAX_REQUEST_FRAME_SIZE = 64 * 1024
+MAX_RESPONSE_FRAME_SIZE = 16 * 1024 * 1024
 MAX_PROFILE_NAME_LENGTH = 64
 MAX_SECRET_NAME_LENGTH = 1024
 MAX_PASSPHRASE_BYTES = 4096
@@ -37,7 +38,11 @@ def _reject_constant(_: str) -> NoReturn:
     raise _MalformedJSON
 
 
-def encode_frame(message: dict[str, object]) -> bytes:
+def encode_frame(
+    message: dict[str, object],
+    *,
+    max_frame_size: int = MAX_REQUEST_FRAME_SIZE,
+) -> bytes:
     """Encode one bounded length-prefixed JSON object."""
     if not isinstance(message, dict):
         raise AgentProtocolError("agent message must be an object")
@@ -50,14 +55,18 @@ def encode_frame(message: dict[str, object]) -> bytes:
         ).encode("utf-8")
     except (TypeError, ValueError, UnicodeEncodeError, RecursionError):
         raise AgentProtocolError("agent message is invalid") from None
-    if not payload or len(payload) > MAX_FRAME_SIZE:
+    if not payload or len(payload) > max_frame_size:
         raise AgentProtocolError("agent message exceeds the frame limit")
     return _HEADER.pack(len(payload)) + payload
 
 
-def decode_message(payload: bytes) -> dict[str, object]:
+def decode_message(
+    payload: bytes,
+    *,
+    max_frame_size: int = MAX_REQUEST_FRAME_SIZE,
+) -> dict[str, object]:
     """Decode one JSON object with duplicate keys and non-finite numbers rejected."""
-    if not isinstance(payload, bytes) or not payload or len(payload) > MAX_FRAME_SIZE:
+    if not isinstance(payload, bytes) or not payload or len(payload) > max_frame_size:
         raise AgentProtocolError("agent message exceeds the frame limit")
     try:
         value = json.loads(
@@ -148,18 +157,27 @@ def _receive_exact(sock: socket.socket, length: int) -> bytes:
     return b"".join(chunks)
 
 
-def read_frame(sock: socket.socket) -> dict[str, object]:
+def read_frame(
+    sock: socket.socket,
+    *,
+    max_frame_size: int = MAX_REQUEST_FRAME_SIZE,
+) -> dict[str, object]:
     """Receive and decode one bounded frame from a connected socket."""
     header = _receive_exact(sock, _HEADER.size)
     (size,) = _HEADER.unpack(header)
-    if not 0 < size <= MAX_FRAME_SIZE:
+    if not 0 < size <= max_frame_size:
         raise AgentProtocolError("agent frame length is invalid")
-    return decode_message(_receive_exact(sock, size))
+    return decode_message(_receive_exact(sock, size), max_frame_size=max_frame_size)
 
 
-def send_frame(sock: socket.socket, message: dict[str, object]) -> None:
+def send_frame(
+    sock: socket.socket,
+    message: dict[str, object],
+    *,
+    max_frame_size: int = MAX_REQUEST_FRAME_SIZE,
+) -> None:
     """Send one bounded frame without exposing transport exception details."""
-    frame = encode_frame(message)
+    frame = encode_frame(message, max_frame_size=max_frame_size)
     try:
         sock.sendall(frame)
     except OSError:

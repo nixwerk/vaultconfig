@@ -1,0 +1,121 @@
+schema: releaseledger.entry-batch.v1
+operation: create
+schema_version: 1
+object_type: release_entry_batch
+release_version: v0.4.0
+git_base_ref: 31fcf76001514d72b5be1be30e20be7ec6dc6dad
+git_base_sha: 31fcf76001514d72b5be1be30e20be7ec6dc6dad
+git_head_ref: 02a6b163e6fe44174da0449c58dfd6ed4b65e128
+git_head_sha: 02a6b163e6fe44174da0449c58dfd6ed4b65e128
+git_object_format: sha1
+include_merges: nontrivial
+entries:
+- kind: added
+  summary: Added encrypted FileVault secrets and a locked-on-start local agent with controlled child-process secret delivery
+  status: accepted
+  source_refs:
+  - git:02a6b163e6fe44174da0449c58dfd6ed4b65e128
+  paths:
+  - README.md
+  - docs/agent.md
+  - docs/cli.md
+  - docs/secrets.md
+  - docs/security.md
+  - tests/test_agent_cli.py
+  - tests/test_agent_protocol.py
+  - tests/test_agent_required.py
+  - tests/test_agent_runtime.py
+  - tests/test_agent_server.py
+  - tests/test_secret_cli.py
+  - tests/test_secret_run.py
+  - vaultconfig/agent/client.py
+  - vaultconfig/agent/errors.py
+  - vaultconfig/agent/protocol.py
+  - vaultconfig/agent/runtime.py
+  - vaultconfig/agent/server.py
+  - vaultconfig/agent/worker.py
+  - vaultconfig/agent_cli.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secret_fd_exec.py
+  - vaultconfig/secrets/api.py
+  - vaultconfig/secrets/encrypted_file.py
+  - vaultconfig/secrets/keyring_store.py
+  - vaultconfig/vault_profiles.py
+  sources:
+  - git:02a6b163e6fe44174da0449c58dfd6ed4b65e128
+  prs: []
+  issues: []
+  contributors:
+  - '@holgern'
+- kind: security
+  summary: Secured agent frame handling with 64 KiB requests, 16 MiB responses, and a 250 ms stalled-client timeout
+  status: accepted
+  source_refs:
+  - tl:task-0007
+  paths:
+  - tests/test_agent_protocol.py
+  - tests/test_agent_server.py
+  - tests/test_secret_run.py
+  - vaultconfig/agent/protocol.py
+  - vaultconfig/agent/server.py
+  sources:
+  - tl:task-0007
+  prs: []
+  issues: []
+  contributors: []
+- kind: changed
+  summary: Changed core CLI imports to remain available on Windows while keeping the optional agent POSIX-only
+  status: accepted
+  paths:
+  - README.md
+  - docs/cli.md
+  - docs/security.md
+  - tests/test_agent_required.py
+  - vaultconfig/agent/server.py
+  - vaultconfig/agent_cli.py
+  sources:
+  - tl:task-0007
+  prs: []
+  issues: []
+  contributors: []
+- kind: changed
+  summary: Changed the minimum Click dependency to 8.2 for current CLI behavior
+  status: accepted
+  paths:
+  - pyproject.toml
+  - .github/workflows/codecov.yml
+  - tests/test_secret_cli.py
+  sources:
+  - tl:task-0007
+  prs: []
+  issues: []
+  contributors: []
+- kind: docs
+  summary: Documented agent security, platform boundaries, and supported secret-delivery behavior
+  status: accepted
+  paths:
+  - README.md
+  - docs/agent.md
+  - docs/cli.md
+  - docs/examples/synology-backup.md
+  - docs/security.md
+  sources:
+  - tl:task-0007
+  prs: []
+  issues: []
+  contributors: []
+- kind: docs
+  summary: Documented example links to the current Markdown documentation pages
+  status: accepted
+  paths:
+  - docs/examples.md
+  - examples/README.md
+  - examples/ini_config/README.md
+  - examples/toml_config/README.md
+  - examples/yaml_config/README.md
+  - tests/test_documentation.py
+  sources:
+  - tl:task-0007
+  prs: []
+  issues: []
+  contributors: []

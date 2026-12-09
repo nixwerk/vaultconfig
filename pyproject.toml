@@ -17,7 +17,7 @@ authors = [
     {name = "Holger Nahrstaedt", email = "nahrstaedt@gmail.com"}
 ]
 dependencies = [
-    "click>=8.0.0",
+    "click>=8.2.0",
     "rich>=13.0.0",
     "cryptography>=41.0.0",
     "PyNaCl>=1.5.0",
@@ -26,7 +26,12 @@ dependencies = [
     "pydantic>=2.0.0",
 ]
 
+
 dynamic=["version"]
+[project.urls]
+Homepage = "https://nixwerk.de"
+Repository = "https://github.com/nixwerk/vaultconfig"
+Issues = "https://github.com/nixwerk/vaultconfig/issues"
 [project.optional-dependencies]
 keyring = ["keyring>=25,<27"]
 yaml = ["PyYAML>=6.0"]

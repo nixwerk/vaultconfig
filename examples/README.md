@@ -139,7 +139,7 @@ manager = ConfigManager(config_dir=Path("./config"), format="toml")
 config = manager.get_config("app")
 
 # Access with dot notation
-host = config.get("database.host")           # "localhost"
+host = config.get("database.host")  # "localhost"
 max_conn = config.get("database.pool.max_connections")  # 20 (integer preserved!)
 ```
 
@@ -163,7 +163,7 @@ manager = ConfigManager(config_dir=Path("./config"), format="yaml")
 config = manager.get_config("app")
 
 # Access with dot notation (same as TOML!)
-host = config.get("database.host")           # "localhost"
+host = config.get("database.host")  # "localhost"
 max_conn = config.get("database.pool.max_connections")  # 20 (integer preserved!)
 ```
 
@@ -209,7 +209,7 @@ pip install vaultconfig pydantic cryptography PyYAML
 manager = ConfigManager(
     config_dir="./config",
     format="toml",
-    password="your-secure-password"  # Real encryption
+    password="your-secure-password",  # Real encryption
 )
 ```
 
@@ -243,8 +243,8 @@ manager = ConfigManager(
 ## Learn More
 
 - [VaultConfig Documentation](../docs/)
-- [API Reference](../docs/api.rst)
-- [Security Guide](../docs/security.rst)
+- [API Reference](../docs/api.md)
+- [Security Guide](../docs/security.md)
 - [GitHub Repository](https://github.com/holgern/vaultconfig)
 
 ## Contributing Examples

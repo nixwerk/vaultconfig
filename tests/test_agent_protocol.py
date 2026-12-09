@@ -8,9 +8,10 @@ from contextlib import contextmanager
 import pytest
 
 from vaultconfig.agent.protocol import (
-    MAX_FRAME_SIZE,
     MAX_PASSPHRASE_BYTES,
     MAX_PROFILE_NAME_LENGTH,
+    MAX_REQUEST_FRAME_SIZE,
+    MAX_RESPONSE_FRAME_SIZE,
     MAX_SECRET_NAME_LENGTH,
     AgentProtocolError,
     decode_message,
@@ -149,13 +150,36 @@ def test_decoder_rejects_duplicate_keys_invalid_json_non_objects_and_oversize() 
             decode_message(payload)
 
     with pytest.raises(AgentProtocolError):
-        decode_message(b"x" * (MAX_FRAME_SIZE + 1))
+        decode_message(b"x" * (MAX_REQUEST_FRAME_SIZE + 1))
     with pytest.raises(AgentProtocolError):
-        encode_frame({"payload": "x" * MAX_FRAME_SIZE})
+        encode_frame({"payload": "x" * MAX_REQUEST_FRAME_SIZE})
+
+
+def test_response_frames_allow_larger_payloads_with_separate_limit() -> None:
+    response = {"secret": "x" * 70_000}
+    frame = encode_frame(response, max_frame_size=MAX_RESPONSE_FRAME_SIZE)
+
+    assert len(frame) - 4 > MAX_REQUEST_FRAME_SIZE
+    assert decode_message(frame[4:], max_frame_size=MAX_RESPONSE_FRAME_SIZE) == response
+
+    with _socket_pair() as (client, server):
+        send_frame(client, response, max_frame_size=MAX_RESPONSE_FRAME_SIZE)
+        assert read_frame(server, max_frame_size=MAX_RESPONSE_FRAME_SIZE) == response
+
+
+def test_response_frames_reject_oversized_payloads() -> None:
+    response = {"secret": "x" * MAX_RESPONSE_FRAME_SIZE}
+    with pytest.raises(AgentProtocolError):
+        encode_frame(response, max_frame_size=MAX_RESPONSE_FRAME_SIZE)
+
+    with _socket_pair() as (client, server):
+        client.sendall(struct.pack("!I", MAX_RESPONSE_FRAME_SIZE + 1))
+        with pytest.raises(AgentProtocolError):
+            read_frame(server, max_frame_size=MAX_RESPONSE_FRAME_SIZE)
 
 
 def test_reader_rejects_zero_or_oversized_frame_before_payload() -> None:
-    for length in (0, MAX_FRAME_SIZE + 1):
+    for length in (0, MAX_REQUEST_FRAME_SIZE + 1):
         with _socket_pair() as (client, server):
             client.sendall(struct.pack("!I", length))
             with pytest.raises(AgentProtocolError):

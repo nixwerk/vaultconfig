@@ -79,7 +79,7 @@ def test_agent_required_read_uses_only_agent_and_stdout_is_explicit(
     def run() -> None:
         try:
             server.serve_forever()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - capture server-thread failures
             failures.append(error)
 
     thread = threading.Thread(target=run, daemon=True)

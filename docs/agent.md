@@ -5,6 +5,12 @@ It exposes a private Unix-domain socket to processes running as the same OS user
 does not open a TCP or HTTP listener, store a passphrase, or unlock a vault
 automatically. The agent starts locked after every process start or reboot.
 
+The framed protocol limits requests to 64 KiB and responses to 16 MiB. The response cap
+is separate so valid larger FileVault secrets remain readable without enlarging the
+request limit. Accepted sockets time out after 250 ms without I/O progress; a client
+that stalls mid-frame is dropped so session expiry and other requests remain
+serviceable.
+
 ## Configure a metadata-only vault profile
 
 Create a V2 FileVault at a protected path. The passphrase is entered at a hidden prompt

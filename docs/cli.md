@@ -122,10 +122,10 @@ vaultconfig agent lock
 vaultconfig agent stop
 ```
 
-The agent starts locked. `unlock` prompts for the passphrase. `--ttl 0` disables the
-session expiry timer. `lock` locks all vault sessions, and `stop` locks sessions before
-stopping the agent. The agent uses a private Unix socket and has no TCP or HTTP
-listener.
+The optional agent is POSIX-only and starts locked. `unlock` prompts for the passphrase.
+`--ttl 0` disables the session expiry timer. `lock` locks all vault sessions, and `stop`
+locks sessions before stopping the agent. The agent uses a private Unix socket and has
+no TCP or HTTP listener.
 
 `secret run` resolves every requested secret before creating the child process. It never
 uses a shell and does not substitute secrets into arguments:

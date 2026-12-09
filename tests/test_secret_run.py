@@ -29,6 +29,8 @@ SECRETS = {
 def agent_context(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, Path, AgentClient, threading.Thread]:
+    if os.name != "posix":
+        pytest.skip("the agent requires POSIX sockets")
     config_dir = tmp_path / "config"
     config_dir.mkdir(mode=0o700)
     config_dir.chmod(0o700)
@@ -51,7 +53,7 @@ def agent_context(
     def run() -> None:
         try:
             server.serve_forever()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - capture server-thread failures
             failures.append(error)
 
     thread = threading.Thread(target=run, daemon=True)

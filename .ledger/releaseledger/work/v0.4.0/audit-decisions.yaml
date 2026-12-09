@@ -1,0 +1,35 @@
+rows:
+- sha: 02a6b163e6fe44174da0449c58dfd6ed4b65e128
+  inspected: true
+  inspected_paths:
+  - README.md
+  - docs/agent.md
+  - docs/cli.md
+  - docs/examples/synology-backup.md
+  - docs/security.md
+  - tests/test_agent_protocol.py
+  - tests/test_agent_required.py
+  - tests/test_agent_server.py
+  - tests/test_secret_cli.py
+  - tests/test_secret_run.py
+  - vaultconfig/agent/client.py
+  - vaultconfig/agent/errors.py
+  - vaultconfig/agent/protocol.py
+  - vaultconfig/agent/runtime.py
+  - vaultconfig/agent/server.py
+  - vaultconfig/agent_cli.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secrets/api.py
+  - vaultconfig/secrets/fileio.py
+  observed_behavior: >-
+    Adds FileVault secret operations and a POSIX per-user agent that starts locked,
+    validates a private runtime and Unix socket, manages expiring sessions, and
+    delivers selected secrets to child processes through explicitly requested channels.
+  public_impact: public
+  decision: accepted
+  target_entry_key: null
+  target_entry_id: null
+  notes: >-
+    Reviewed core source, regression tests, README, and user-facing agent, security,
+    CLI, and Synology guidance. Generated architecture-ledger state is not release prose.
+  stale: false

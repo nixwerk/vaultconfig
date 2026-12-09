@@ -16,6 +16,7 @@ from vaultconfig.agent.errors import (
     AgentUnlockError,
 )
 from vaultconfig.agent.protocol import (
+    MAX_RESPONSE_FRAME_SIZE,
     PROTOCOL_VERSION,
     AgentProtocolError,
     read_frame,
@@ -63,7 +64,10 @@ class AgentClient:
                 connection.settimeout(_SOCKET_TIMEOUT_SECONDS)
                 connection.connect(str(self.socket_path))
                 send_frame(connection, request)
-                response = read_frame(connection)
+                response = read_frame(
+                    connection,
+                    max_frame_size=MAX_RESPONSE_FRAME_SIZE,
+                )
         except AgentProtocolError:
             raise AgentResponseError("agent returned an invalid response") from None
         except OSError:

@@ -1,0 +1,101 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 3
+release_version: v0.4.0
+git_base_ref: v0.3.2
+git_base_sha: 31fcf76001514d72b5be1be30e20be7ec6dc6dad
+git_head_ref: HEAD
+git_head_sha: 02a6b163e6fe44174da0449c58dfd6ed4b65e128
+git_range: 31fcf76001514d72b5be1be30e20be7ec6dc6dad..02a6b163e6fe44174da0449c58dfd6ed4b65e128
+commit_count: 1
+rows:
+- sha: 02a6b163e6fe44174da0449c58dfd6ed4b65e128
+  source_ref: git:02a6b163e6fe44174da0449c58dfd6ed4b65e128
+  short_sha: 02a6b16
+  changed_paths:
+  - .ledger/archledger/data/document-state.json
+  - .ledger/archledger/data/profiles/arc42/sections/content-0001.md
+  - .ledger/archledger/data/profiles/arc42/sections/content-0002.md
+  - .ledger/archledger/data/profiles/arc42/sections/content-0003.md
+  - .ledger/archledger/data/profiles/arc42/sections/content-0004.md
+  - .ledger/archledger/data/profiles/arc42/sections/content-0005.md
+  - .ledger/archledger/data/profiles/arc42/sections/content-0006.md
+  - .ledger/archledger/data/profiles/arc42/sections/content-0007.md
+  - .ledger/archledger/data/profiles/arc42/sections/content-0008.md
+  - .ledger/archledger/data/profiles/arc42/sections/content-0009.md
+  - .ledger/archledger/data/profiles/arc42/sections/content-0010.md
+  - .ledger/archledger/data/profiles/arc42/sections/content-0011.md
+  - .ledger/archledger/data/profiles/arc42/sections/content-0012.md
+  - .ledger/archledger/data/source-state.json
+  - README.md
+  - docs/agent.md
+  - docs/architecture.md
+  - docs/cli.md
+  - docs/examples.md
+  - docs/examples/synology-backup.md
+  - docs/index.md
+  - docs/secrets.md
+  - docs/security.md
+  - tests/test_agent_cli.py
+  - tests/test_agent_protocol.py
+  - tests/test_agent_required.py
+  - tests/test_agent_runtime.py
+  - tests/test_agent_server.py
+  - tests/test_secret_cli.py
+  - tests/test_secret_run.py
+  - tests/test_vault_profiles.py
+  - vaultconfig/agent/__init__.py
+  - vaultconfig/agent/client.py
+  - vaultconfig/agent/errors.py
+  - vaultconfig/agent/protocol.py
+  - vaultconfig/agent/runtime.py
+  - vaultconfig/agent/server.py
+  - vaultconfig/agent/worker.py
+  - vaultconfig/agent_cli.py
+  - vaultconfig/cli.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secret_fd_exec.py
+  - vaultconfig/secrets/__init__.py
+  - vaultconfig/secrets/api.py
+  - vaultconfig/secrets/encrypted_file.py
+  - vaultconfig/secrets/keyring_store.py
+  - vaultconfig/vault_profiles.py
+  stats:
+    files_changed: 47
+    insertions: 4498
+    deletions: 105
+  inspected: true
+  inspected_paths:
+  - README.md
+  - docs/agent.md
+  - docs/cli.md
+  - docs/examples/synology-backup.md
+  - docs/security.md
+  - tests/test_agent_protocol.py
+  - tests/test_agent_required.py
+  - tests/test_agent_server.py
+  - tests/test_secret_cli.py
+  - tests/test_secret_run.py
+  - vaultconfig/agent/client.py
+  - vaultconfig/agent/errors.py
+  - vaultconfig/agent/protocol.py
+  - vaultconfig/agent/runtime.py
+  - vaultconfig/agent/server.py
+  - vaultconfig/agent_cli.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secrets/api.py
+  - vaultconfig/secrets/fileio.py
+  observed_behavior: Adds FileVault secret operations and a POSIX per-user agent that
+    starts locked, validates a private runtime and Unix socket, manages expiring sessions,
+    and delivers selected secrets to child processes through explicitly requested
+    channels.
+  public_impact: public
+  decision: accepted
+  stale: false
+  evidence_subject: 'feat: new agent concept'
+  target_entry_id: entry-0001
+  notes: Reviewed core source, regression tests, README, and user-facing agent, security,
+    CLI, and Synology guidance. Generated architecture-ledger state is not release
+    prose.

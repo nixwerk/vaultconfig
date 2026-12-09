@@ -39,9 +39,7 @@ explicitly. Marked string values are obscured when saved and revealed through th
 from pathlib import Path
 from vaultconfig import ConfigManager, FieldDef, create_simple_schema
 
-schema = create_simple_schema(
-    {"password": FieldDef(str, sensitive=True)}
-)
+schema = create_simple_schema({"password": FieldDef(str, sensitive=True)})
 manager = ConfigManager(
     config_dir=Path("./app-config"),
     format="toml",

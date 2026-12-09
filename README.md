@@ -111,11 +111,11 @@ V2 format change.
 
 ## Local secret agent
 
-The CLI can manage FileVault secrets and serve them through a same-user private Unix
-socket. The agent starts locked and requires a manual passphrase unlock. `secret run`
-resolves all requested secrets before starting a child and injects only through
-explicitly requested environment variables, stdin, file descriptors, or temporary
-runtime files. It does not use a shell or put secrets in child arguments.
+On POSIX, the CLI can manage FileVault secrets through a same-user private Unix socket.
+The agent starts locked and requires a manual passphrase unlock. `secret run` resolves
+all requested secrets before starting a child and injects them only through explicitly
+requested environment variables, stdin, file descriptors, or temporary runtime files. It
+does not use a shell or put secrets in child arguments.
 
 See the [secret CLI guide](docs/secrets.md), [security guide](docs/security.md), and
 [agent deployment guide](docs/agent.md) for setup, disclosure boundaries, and recovery

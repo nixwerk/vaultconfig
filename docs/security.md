@@ -95,6 +95,11 @@ passphrase, and requires a manual `agent unlock`. `agent lock` clears the agent'
 sessions and blocks future agent reads. It cannot revoke a secret that was already
 delivered to a child process.
 
+The agent protocol limits requests to 64 KiB and responses to 16 MiB so valid larger
+FileVault secret values can be returned without increasing the untrusted request limit.
+Accepted sockets time out after 250 ms without I/O progress, preventing an idle partial
+frame from blocking TTL expiry or other agent operations.
+
 The socket is restricted to the current user, with peer-credential checks where the
 platform supports them. This is not a per-process or per-secret access-control system. A
 compromised process running as the same OS user is generally inside the trust boundary
