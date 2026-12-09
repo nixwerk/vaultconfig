@@ -146,7 +146,7 @@ def test_secret_options_work_before_subcommand_and_profile_is_resolved(
     vault_path = tmp_path / "backup.vault"
     _initialized_vault(vault_path)
     (config_dir / "vaults.toml").write_text(
-        f'[backup]\npath = "{vault_path}"\nbackend = "file"\n',
+        f'[backup]\npath = "{vault_path.as_posix()}"\nbackend = "file"\n',
         encoding="utf-8",
     )
 

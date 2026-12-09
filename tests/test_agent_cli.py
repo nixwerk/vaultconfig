@@ -110,6 +110,7 @@ def test_agent_background_lifecycle_ttl_lock_and_restart(tmp_path: Path) -> None
     assert stop.exit_code == 0, stop.output
 
 
+@pytest.mark.skipif(os.name != "posix", reason="the agent requires POSIX sockets")
 def test_agent_status_reports_not_running_without_prompt(tmp_path: Path) -> None:
     result = CliRunner().invoke(
         main,
