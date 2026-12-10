@@ -151,9 +151,9 @@ def test_handwritten_markdown_has_one_title_and_nonempty_sections() -> None:
             for index, line in enumerate(lines)
             if (match := _MARKDOWN_HEADING.match(line))
         ]
-        assert (
-            sum(len(level) == 1 for _, level in headings) == 1
-        ), f"{source.relative_to(_REPO_ROOT)} must have exactly one H1"
+        assert sum(len(level) == 1 for _, level in headings) == 1, (
+            f"{source.relative_to(_REPO_ROOT)} must have exactly one H1"
+        )
         for index, level in headings:
             if len(level) == 1:
                 continue
@@ -196,9 +196,9 @@ def test_example_scripts_linked_from_readme_run(tmp_path: Path) -> None:
             text=True,
             timeout=30,
         )
-        assert (
-            result.returncode == 0
-        ), f"{relative_script} exited {result.returncode}:\n{result.stderr}"
+        assert result.returncode == 0, (
+            f"{relative_script} exited {result.returncode}:\n{result.stderr}"
+        )
 
 
 def _leaf_commands(group: click.Group, prefix: tuple[str, ...] = ()) -> set[str]:

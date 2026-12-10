@@ -9,7 +9,7 @@ from pathlib import Path
 import click
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from vaultconfig.cli import main  # noqa: E402
+from vaultconfig.cli import main
 
 OUTPUT = Path(__file__).with_name("cli-reference.md")
 

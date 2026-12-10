@@ -345,6 +345,5 @@ def test_passwd_policy_and_non_persistence(tmp_path: Path) -> None:
         pass
     from vaultconfig.secrets import VaultError
 
-    with pytest.raises(VaultError):
-        with FileVault(path).open(old):
-            pass
+    with pytest.raises(VaultError), FileVault(path).open(old):
+        pass
