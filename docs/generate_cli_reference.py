@@ -16,8 +16,10 @@ OUTPUT = Path(__file__).with_name("cli-reference.md")
 
 def render() -> str:
     sections = [
-        "# CLI option reference\n\n"
-        "> Generated from the Click command tree. Do not edit by hand.\n"
+        (
+            "# CLI option reference\n\n"
+            "> Generated from the Click command tree. Do not edit by hand.\n"
+        )
     ]
 
     def visit(command: click.Command, name: str, parent: click.Context | None) -> None:

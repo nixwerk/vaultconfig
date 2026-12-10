@@ -10,6 +10,7 @@ obfuscation, NOT encryption. For real security, use config file encryption.
 
 import secrets
 import sys
+import tempfile
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -139,8 +140,7 @@ def example_config_manager_with_custom_key():
     schema = ConfigSchema(DatabaseConfig)
 
     # Create a temporary config directory
-    config_dir = Path("/tmp/vaultconfig_custom_key_example")
-    config_dir.mkdir(exist_ok=True)
+    config_dir = Path(tempfile.mkdtemp(prefix="vaultconfig_custom_key_example_"))
 
     # Initialize ConfigManager with custom obscurer
     manager = ConfigManager(

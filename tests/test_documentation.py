@@ -189,6 +189,7 @@ def test_example_scripts_linked_from_readme_run(tmp_path: Path) -> None:
         script = tmp_path / relative_script
         result = subprocess.run(
             [sys.executable, str(script)],
+            check=False,
             cwd=tmp_path,
             env=environment,
             capture_output=True,
@@ -298,6 +299,7 @@ def test_quickstart_secret_cli_example_uses_hidden_prompts(tmp_path: Path) -> No
 def test_generated_cli_reference_is_current() -> None:
     result = subprocess.run(
         [sys.executable, "docs/generate_cli_reference.py", "--check"],
+        check=False,
         cwd=_REPO_ROOT,
         capture_output=True,
         text=True,
