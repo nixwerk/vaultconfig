@@ -1,0 +1,101 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 1
+release_version: v0.4.1
+git_base_ref: v0.4.0
+git_base_sha: 5e45f85f6ff5f7c5f78e9b0f5865c7555de6fba8
+git_head_ref: HEAD
+git_head_sha: f0fa6186411161a8cf62f4c978bd378a3445b0cb
+git_range: 5e45f85f6ff5f7c5f78e9b0f5865c7555de6fba8..f0fa6186411161a8cf62f4c978bd378a3445b0cb
+commit_count: 2
+rows:
+- sha: f455b3ea948e52380a5c6e74b95669a647d8de46
+  source_ref: git:f455b3ea948e52380a5c6e74b95669a647d8de46
+  short_sha: f455b3e
+  changed_paths:
+  - .github/workflows/quality.yml
+  - README.md
+  - docs/agent.md
+  - docs/api.md
+  - docs/cli.md
+  - docs/conf.py
+  - docs/configuration.md
+  - docs/encryption.md
+  - docs/examples.md
+  - docs/examples/synology-backup.md
+  - docs/index.md
+  - docs/installation.md
+  - docs/quickstart.md
+  - docs/secrets.md
+  - docs/security.md
+  - examples/README.md
+  - examples/ini_config/README.md
+  - examples/toml_config/README.md
+  - examples/yaml_config/README.md
+  - pyproject.toml
+  - tests/test_documentation.py
+  - vaultconfig/cli.py
+  stats:
+    files_changed: 22
+    insertions: 1121
+    deletions: 2468
+  inspected: false
+  inspected_paths: []
+  observed_behavior: ''
+  public_impact: unknown
+  decision: needs_review
+  stale: false
+  evidence_subject: 'doc: rewrite documentation'
+- sha: f0fa6186411161a8cf62f4c978bd378a3445b0cb
+  source_ref: git:f0fa6186411161a8cf62f4c978bd378a3445b0cb
+  short_sha: f0fa618
+  changed_paths:
+  - .ledger/ledger.toml
+  - .ledger/releaseledger/data/ledgers/main/events/events.jsonl
+  - .ledger/releaseledger/data/ledgers/main/releases/v0.4.0/entries/entry-0007.md
+  - .ledger/releaseledger/data/ledgers/main/releases/v0.4.0/release.md
+  - .ledger/verdictledger/.ledger-project.toml
+  - .ledger/verdictledger/config.toml
+  - README.md
+  - docs/agent.md
+  - docs/api.md
+  - docs/backup-recovery.md
+  - docs/cli-reference.md
+  - docs/cli.md
+  - docs/concepts.md
+  - docs/configuration.md
+  - docs/encryption.md
+  - docs/examples.md
+  - docs/examples/synology-backup.md
+  - docs/generate_cli_reference.py
+  - docs/index.md
+  - docs/installation.md
+  - docs/quickstart.md
+  - docs/secret-delivery.md
+  - docs/secrets.md
+  - docs/security.md
+  - docs/troubleshooting.md
+  - docs/vault-profiles.md
+  - examples/README.md
+  - examples/ini_config/README.md
+  - examples/toml_config/README.md
+  - examples/yaml_config/README.md
+  - tests/test_documentation.py
+  - tests/test_secret_cli.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secrets/api.py
+  - vaultconfig/secrets/encrypted_file.py
+  - vaultconfig/secrets/keyring_store.py
+  stats:
+    files_changed: 36
+    insertions: 2077
+    deletions: 313
+  inspected: false
+  inspected_paths: []
+  observed_behavior: ''
+  public_impact: unknown
+  decision: needs_review
+  stale: false
+  evidence_subject: 'feat: better docs and passphrase settings'

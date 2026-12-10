@@ -1,0 +1,4191 @@
+ .github/workflows/quality.yml    |   4 +-
+ README.md                        | 141 +++--------
+ docs/agent.md                    | 122 ++++-----
+ docs/api.md                      | 155 +++++++++---
+ docs/cli.md                      | 235 ++++++------------
+ docs/conf.py                     |   4 +-
+ docs/configuration.md            |  99 ++++++++
+ docs/encryption.md               |  59 +++++
+ docs/examples.md                 |  83 +------
+ docs/examples/synology-backup.md | 176 +++++--------
+ docs/index.md                    |  80 +++---
+ docs/installation.md             |  53 ++--
+ docs/quickstart.md               | 108 +++-----
+ docs/secrets.md                  | 277 ++++-----------------
+ docs/security.md                 | 200 ++++++---------
+ examples/README.md               | 284 +++------------------
+ examples/ini_config/README.md    | 291 ++--------------------
+ examples/toml_config/README.md   | 366 ++-------------------------
+ examples/yaml_config/README.md   | 520 ++-------------------------------------
+ pyproject.toml                   |   2 +-
+ tests/test_documentation.py      | 284 ++++++++++++++++++++-
+ vaultconfig/cli.py               |  46 +++-
+ 22 files changed, 1121 insertions(+), 2468 deletions(-)
+
+diff --git a/.github/workflows/quality.yml b/.github/workflows/quality.yml
+index 09d4601..758e486 100644
+--- a/.github/workflows/quality.yml
++++ b/.github/workflows/quality.yml
+@@ -26,6 +26,8 @@ jobs:
+       - name: mypy
+         run: mypy vaultconfig
+       - name: Sphinx
+-        run: python -m sphinx -W -b html docs build/docs
++        run: python docs/make.py html
++      - name: Sphinx doctest
++        run: python docs/make.py doctest
+       - name: pre-commit
+         run: pre-commit run --all-files
+diff --git a/README.md b/README.md
+index 1f49c98..69bf71f 100644
+--- a/README.md
++++ b/README.md
+@@ -1,144 +1,80 @@
+ [![PyPI - Version](https://img.shields.io/pypi/v/vaultconfig)](https://pypi.org/project/vaultconfig/)
+ ![PyPI - Python Version](https://img.shields.io/pypi/pyversions/vaultconfig)
+-[![codecov](https://codecov.io/gh/holgern/vaultconfig/graph/badge.svg?token=iCHXwbjAXG)](https://codecov.io/gh/holgern/vaultconfig)
++[![codecov](https://codecov.io/gh/nixwerk/vaultconfig/graph/badge.svg)](https://codecov.io/gh/nixwerk/vaultconfig)
+ 
+ # VaultConfig
+ 
+-VaultConfig manages application configuration files and provides separate APIs for
+-storing secrets. It supports TOML and INI directly, with optional YAML support, schema
+-validation, a command-line interface, and authenticated encryption for configuration
+-files.
++VaultConfig manages local application configuration and provides separate storage for application secrets.
+ 
+-## Features
++## What it does
+ 
+-- Manage named TOML, INI, or optional YAML configurations.
+-- Validate configuration data with Pydantic-backed schemas.
+-- Explicitly obscure schema-marked values or values passed to the CLI with `--obscure`.
+-  Obscuring is not encryption.
+-- Read and write configuration files protected by authenticated encryption using the V1
+-  configuration-encryption format.
+-- Store opaque secrets separately with a passphrase-protected `FileVault` or an optional
+-  OS-backed `KeyringVault`.
++- Manage named TOML and INI configurations, with optional YAML support.
++- Validate configuration values with schemas.
++- Reversibly obscure selected values for casual concealment.
++- Encrypt complete configuration files at rest.
++- Store individual credentials in a passphrase-protected `FileVault` or an optional OS-backed `KeyringVault`.
++- Use a local agent and `secret run` to deliver secrets to child processes without placing them in arguments.
+ 
+-- Manage FileVault secrets through a locked-on-startup local agent and inject them into
+-  child processes without argv substitution.
++Configuration-file encryption and secret storage are separate features. Obscuring is not encryption or secret storage.
+ 
+-## Installation
++## Install
+ 
+ VaultConfig requires Python 3.10 or later.
+ 
+ ```bash
+ pip install vaultconfig
+-pip install 'vaultconfig[yaml]'       # Optional YAML format support
+-pip install 'vaultconfig[keyring]'    # Optional KeyringVault integration
+ ```
+ 
+-For development, tests, and documentation:
++Optional integrations are installed with `pip install 'vaultconfig[yaml]'` or `pip install 'vaultconfig[keyring]'`. The `keyring` extra installs the Python integration. The operating-system keyring must also be available to the current user. See [installation](docs/installation.md).
++
++## 60-second configuration example
+ 
+ ```bash
+-pip install -e '.[dev,docs,yaml,keyring]'
++vaultconfig init --config-dir ./app-config --format toml
++vaultconfig set --config-dir ./app-config --create database host=localhost port=5432
++vaultconfig get --config-dir ./app-config database host
+ ```
+ 
+-See [installation](docs/installation.md) for the extras and [secrets](docs/secrets.md)
+-for keyring requirements.
+-
+-## Configuration quick start
++The equivalent Python API uses `ConfigManager`:
+ 
+ ```python
+-from pathlib import Path
+ from vaultconfig import ConfigManager
+ 
+-manager = ConfigManager(config_dir=Path("./app-config"), format="toml")
++manager = ConfigManager("./app-config", format="toml")
+ manager.add_config("database", {"host": "localhost", "port": 5432})
+-
+ entry = manager.get_config("database")
+ if entry is not None:
+     print(entry.get("host"))
+ ```
+ 
+-A value is obscured only when a schema marks it sensitive or the caller explicitly
+-requests obscuring. Do not put credentials in an unencrypted configuration file. For the
+-CLI, use `vaultconfig set --obscure`; for application secrets, prefer the dedicated
+-secret-storage API.
++## Need secret storage?
+ 
+-## CLI quick start
++Initialize a separate file vault, then create a named secret. VaultConfig prompts for the passphrase and secret value without echoing either value.
+ 
+ ```bash
+-vaultconfig init --config-dir ./app-config --format toml
+-vaultconfig set --config-dir ./app-config --create database host=localhost port=5432
+-vaultconfig get --config-dir ./app-config database host
+-```
+-
+-`init` creates a configuration directory. It does not enable persistent encryption. See
+-[CLI reference](docs/cli.md) for encryption commands, option aliases, format detection,
+-and environment export.
+-
+-## Dedicated secret storage
+-
+-```python
+-from getpass import getpass
+-from pathlib import Path
+-from vaultconfig.secrets import FileVault
+-
+-vault = FileVault(Path.home() / ".local/share/myapp/credentials.vault")
+-# Run once when creating a new vault. This refuses to overwrite an existing file.
+-vault.initialize(getpass("Choose a vault passphrase: "))
+-
+-with vault.open(getpass("Unlock the vault: ")) as store:
+-    store.create_secret("service-token", "value supplied by your application")
++vaultconfig secret init --vault-file ./secrets.vault
++vaultconfig secret create --vault-file ./secrets.vault service/token
+ ```
+ 
+-`FileVault` is included in the normal installation. `KeyringVault` requires the
+-`keyring` extra and an accepted, configured native OS keyring. Neither backend makes
+-secrets safe from code or processes that can access them while the application is
+-running. See [secrets](docs/secrets.md) and [security guide](docs/security.md).
+-
+-`create_secret` is FileVault-only and never replaces an existing name; use `set_secret`
+-when replacement is intended. `vault.inspect()` reports validated format, entry count,
+-and KDF metadata without unlocking the vault or exposing secret names and values.
+-`FileVault` uses a configurable minimum of 12 characters by default. Applications may
+-choose a different minimum when creating the instance:
+-
+-```python
+-vault = FileVault("/path/to/credentials.vault", min_passphrase_length=10)
+-```
+-
+-This setting affects initialization and new passphrases during changes, not unlocking an
+-existing vault. The value is a character count, and the 4096 UTF-8-byte limit is
+-unchanged. Argon2id slows offline guessing but does not make a low-entropy passphrase
+-equivalent to a longer one. The Argon2id policy remains 2 operations and 64 MiB, with no
+-V2 format change.
+-
+-## Local secret agent
+-
+-On POSIX, the CLI can manage FileVault secrets through a same-user private Unix socket.
+-The agent starts locked and requires a manual passphrase unlock. `secret run` resolves
+-all requested secrets before starting a child and injects them only through explicitly
+-requested environment variables, stdin, file descriptors, or temporary runtime files. It
+-does not use a shell or put secrets in child arguments.
+-
+-See the [secret CLI guide](docs/secrets.md), [security guide](docs/security.md), and
+-[agent deployment guide](docs/agent.md) for setup, disclosure boundaries, and recovery
+-limits.
+-
+-## Security boundaries
++See the [secrets guide](docs/secrets.md) for backend selection, recovery, and limits.
+ 
+-Password obscuring is reversible concealment for casual viewing, not encryption. The
+-default key is part of the package; a custom obscuring key does not turn this feature
+-into secret storage. Configuration-file encryption and the V2 `FileVault` format are
+-separate formats and APIs. VaultConfig does not automatically migrate values between
+-them.
++## Choose the right mechanism
+ 
+-See [security guide](docs/security.md) for the threat model, password handling, file
+-permissions, and recovery limits.
++| Mechanism | Use it for | Important limit |
++|---|---|---|
++| Obscuring | Reversible concealment from casual viewing | Not encryption; do not use for credentials. |
++| Configuration-file encryption | Protecting a complete configuration file at rest | Does not protect values after the application decrypts the file. |
++| `FileVault` or `KeyringVault` | Storing individual credentials and tokens | Does not protect a secret from an authorized process while it is in use. |
+ 
+ ## Documentation
+ 
+-- [quick start](docs/quickstart.md)
+-- [CLI reference](docs/cli.md)
+-- [API reference](docs/api.md)
+-- [secrets](docs/secrets.md)
+-- [examples](docs/examples.md)
++- [Quick start](docs/quickstart.md)
++- [Configuration guide](docs/configuration.md)
++- [Configuration-file encryption](docs/encryption.md)
++- [Secrets](docs/secrets.md) and [local agent](docs/agent.md)
++- [Security model](docs/security.md)
++- [CLI reference](docs/cli.md) and [Python API reference](docs/api.md)
++- [Examples and recipes](docs/examples.md)
+ 
+ ## Development
+ 
+@@ -147,6 +83,7 @@ pip install -e '.[dev,docs,yaml,keyring]'
+ pytest
+ ruff check .
+ ruff format --check .
++python docs/make.py html
+ ```
+ 
+-The project is licensed under the MIT License. See [LICENSE](LICENSE).
++VaultConfig is licensed under the MIT License. See [LICENSE](LICENSE).
+diff --git a/docs/agent.md b/docs/agent.md
+index e2643a8..e208fe8 100644
+--- a/docs/agent.md
++++ b/docs/agent.md
+@@ -1,26 +1,25 @@
+ # Local secret agent
+ 
+-VaultConfig's optional POSIX agent holds unlocked FileVault sessions for CLI operations.
+-It exposes a private Unix-domain socket to processes running as the same OS user. It
+-does not open a TCP or HTTP listener, store a passphrase, or unlock a vault
+-automatically. The agent starts locked after every process start or reboot.
++Use the local agent for same-user jobs that need FileVault secrets without prompting for the passphrase on every operation. The agent starts locked after every start or reboot. An operator must unlock each configured vault manually.
+ 
+-The framed protocol limits requests to 64 KiB and responses to 16 MiB. The response cap
+-is separate so valid larger FileVault secrets remain readable without enlarging the
+-request limit. Accepted sockets time out after 250 ms without I/O progress; a client
+-that stalls mid-frame is dropped so session expiry and other requests remain
+-serviceable.
++## Requirements
+ 
+-## Configure a metadata-only vault profile
++- POSIX operating system. The agent is not supported on Windows.
++- A FileVault profile enabled for agent use with `agent = true`.
++- A private runtime directory owned by the current user. VaultConfig creates it with mode `0700` and uses a private Unix socket.
++- A passphrase entered by an operator when unlocking. The agent never stores it for automatic unlock.
+ 
+-Create a V2 FileVault at a protected path. The passphrase is entered at a hidden prompt
+-and is not stored by the agent:
++The agent and its clients must use the same runtime directory. Set `VAULTCONFIG_RUNTIME_DIR` or pass `--runtime-dir` to agent commands. Otherwise the agent uses `$XDG_RUNTIME_DIR/vaultconfig` when `XDG_RUNTIME_DIR` is set, and a per-user path below the system temporary directory.
++
++## Configure a vault profile
++
++Create a FileVault and a profile. The profile stores a backend and path, not a passphrase or secret value:
+ 
+ ```bash
+ vaultconfig secret init --vault-file /home/backupsvc/private/backup.vault
+ ```
+ 
+-Add a profile to `~/.config/vaultconfig/vaults.toml`:
++Add this to `~/.config/vaultconfig/vaults.toml`:
+ 
+ ```toml
+ [backup]
+@@ -29,73 +28,43 @@ path = "/home/backupsvc/private/backup.vault"
+ agent = true
+ ```
+ 
+-Profiles contain only selection metadata. Keep the profile and vault readable only by
+-the account that operates the backup. Explicit `--vault-file PATH` selection takes
+-precedence over a named profile. Use `--config-dir PATH` to select a non-default profile
+-directory.
+-
+-Populate secrets with hidden prompts or explicit stdin/file-descriptor input:
+-
+-```bash
+-vaultconfig secret create --vault backup imap/personal
+-vaultconfig secret set --vault backup github/personal --stdin
+-```
++The profile name `backup` is used by agent and secret commands. Use `--vault-file PATH` for direct, non-agent access. Agent operations select a named profile with `--vault NAME`. See {doc}`secrets` for profile paths and FileVault setup.
+ 
+-Secret values are not accepted as command-line arguments. `secret get` is non-disclosing
+-by default. `--stdout` explicitly sends the value to stdout.
++## Start, unlock, and stop
+ 
+-## Runtime directory and lifecycle
+-
+-The agent runtime directory contains the socket and lock files. It must be a user-owned
+-directory with mode `0700`. Set `VAULTCONFIG_RUNTIME_DIR` to choose an explicit path, or
+-pass `--runtime-dir PATH` to agent commands. Otherwise the agent uses
+-`$XDG_RUNTIME_DIR/vaultconfig` when `XDG_RUNTIME_DIR` is set, and a per-user directory
+-under the system temporary directory as a fallback. The runtime path is validated for
+-ownership, permissions, and symlinks.
+-
+-Start the agent in the foreground for a supervised interactive session, or in the
+-background for a scheduler boot task:
++The lifecycle is `start -> unlock -> use -> lock -> stop`:
+ 
+ ```bash
+-vaultconfig agent start
+ vaultconfig agent start --background
+-```
+-
+-The background process starts locked. Unlock each configured vault interactively after
+-startup or reboot:
+-
+-```bash
+ vaultconfig agent unlock backup --ttl 8h
+ vaultconfig agent status
+-```
+ 
+-The passphrase is prompted without echo and is not accepted as an argument or saved for
+-automatic unlock. The default TTL is `0`, which means no automatic expiry. Supply a
+-duration such as `8h` to expire the unlocked session. Lock all sessions or stop the
+-service with:
++# Run scheduled or interactive work here.
+ 
+-```bash
+ vaultconfig agent lock
+ vaultconfig agent stop
+ ```
+ 
+-Lock and stop block future requests and close the agent's active vault sessions. They
+-cannot revoke values already delivered to a child or guarantee erasure of prior copies
+-from process memory. Agent status reports whether it is available and whether configured
+-vault sessions are locked. For command options, run `vaultconfig agent COMMAND --help`.
++`start` runs in the foreground unless `--background` is used. It always starts locked. `unlock` prompts without echoing the passphrase. The default `--ttl 0` has no automatic expiry; set a duration such as `8h` to expire the unlocked session. `lock` closes all active vault sessions. `stop` locks sessions and stops the agent.
++
++The socket is private and scoped to the current OS user. It is not a per-process or per-secret access-control system. Use a dedicated OS account when credentials must be isolated from unrelated workloads. See {doc}`security` for the trust boundary.
++
++## Require the agent
++
++Add `--agent-required` to `secret get` or `secret run` to require the local agent. If the agent is unavailable, the profile is not enabled for agent use, or the vault is locked, the operation fails without prompting or opening FileVault directly. This is useful for scheduled jobs that must fail closed until an operator unlocks the vault.
+ 
+-`secret get --agent-required --stdout NAME` and `secret run --agent-required` fail
+-without prompting or falling back to direct FileVault access when the agent is
+-unavailable or locked. The socket authorizes by OS user. It is not a per-process or
+-per-secret ACL. A compromised process running as the same user may be able to access the
+-socket or inspect agent memory subject to OS controls. Separate workloads with dedicated
+-OS accounts when required.
++## Run a process with secrets
+ 
+-## Process-runner injection
++`secret run` resolves all requested secrets before starting the child. It does not use a shell, does not substitute secrets into argv, and returns the child's exit status. Choose a channel supported by the target program:
+ 
+-`secret run` resolves all requested secrets before creating a child. It never uses a
+-shell or substitutes a secret into argv. Choose only the channels the child program
+-needs:
++| Channel | Use when | Exposure or compatibility |
++|---|---|---|
++| `--env NAME=secret` | The program requires an environment variable | The child and descendants can read or copy it. |
++| `--stdin secret` | The program accepts input on stdin | Only one secret can be assigned to stdin per invocation. |
++| `--fd FD=secret` | The program can read an inherited file descriptor | Requires POSIX `memfd_create` support and a program that reads that descriptor. |
++| `--runtime-file NAME=secret` | The program requires a filesystem path | Creates a temporary owner-only file and unlinks it after child termination. Unlinking is not secure erase. |
++
++Examples:
+ 
+ ```bash
+ vaultconfig secret run --vault backup --agent-required \
+@@ -106,16 +75,15 @@ vaultconfig secret run --vault backup --agent-required \
+     --fd 3=signing/key -- signer
+ ```
+ 
+-Environment injection exposes the value to the child and its descendants. Use stdin or
+-an inherited file descriptor when supported. On supported POSIX systems, `--fd` uses an
+-anonymous memory-backed file. For path-only programs, `--runtime-file NAME=secret`
+-creates an exclusive random owner-only file under the private runtime directory and
+-unlinks it after child termination. The file may be on persistent storage unless
+-`--require-volatile-runtime` is used. That option succeeds only when Linux mount
+-information verifies the runtime filesystem as `tmpfs` or `ramfs`; otherwise it fails
+-closed. Unlinking is not secure deletion, and VaultConfig does not guarantee secure
+-memory erasure.
+-
+-See {doc}`security` for the complete threat model. The DSM deployment pattern is in
+-{doc}`examples/synology-backup`. Actual behavior on a particular Synology model and DSM
+-release must be checked on that device.
++Use a runtime file only when the program requires a path. `--require-volatile-runtime` makes the command fail unless Linux mount information verifies the runtime directory is on `tmpfs` or `ramfs`. Without that option, the runtime file may be on persistent storage. VaultConfig cannot guarantee secure deletion or secure memory erasure, and a child may retain or disclose a value it receives. See {doc}`security` for delivery boundaries.
++
++## Scheduled-job pattern
++
++A boot task can start the agent in the background while leaving it locked. After each reboot, an operator manually unlocks the required profile. Configure scheduled jobs with `--agent-required`; they fail closed until unlock succeeds. Lock the agent when the work window ends, and stop it during shutdown if appropriate.
++
++For a dedicated-account Synology DSM deployment and target-device checks, see {doc}`examples/synology-backup`.
++
++Next:
++- {doc}`secrets` for FileVault and KeyringVault lifecycle
++- {doc}`security` for the security model
++- {doc}`cli` for command options
+diff --git a/docs/api.md b/docs/api.md
+index c900b72..f5db862 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -1,6 +1,13 @@
+-# API reference
++# Python API reference
+ 
+-## Configuration API
++The supported package exports are listed in `vaultconfig.__all__` and `vaultconfig.secrets.__all__`. This page documents those symbols; workflow guidance is in the linked feature guides.
++
++## Package version
++
++```{autodata} vaultconfig.__version__
++```
++
++## Configuration and schemas
+ 
+ ```{autoclass} vaultconfig.ConfigManager
+ :members:
+@@ -12,8 +19,6 @@
+ :show-inheritance:
+ ```
+ 
+-## Schema API
+-
+ ```{autoclass} vaultconfig.ConfigSchema
+ :members:
+ :show-inheritance:
+@@ -25,81 +30,157 @@
+ ```
+ 
+ ```{autofunction} vaultconfig.create_simple_schema
++```
+ 
++Configuration failures use these public exception types:
++
++```{autoclass} vaultconfig.VaultConfigError
+ ```
+ 
+-## Secret-storage API
++```{autoclass} vaultconfig.ConfigNotFoundError
++```
++
++```{autoclass} vaultconfig.ConfigExistsError
++```
+ 
+-The public secret-storage classes and protocol are documented in {doc}`secrets`.
++```{autoclass} vaultconfig.FormatError
++```
+ 
+-`vaultconfig.secrets.DEFAULT_MIN_PASSPHRASE_LENGTH` is the public default value (12).
+-Passphrase length-policy violations raise the structured `VaultPassphrasePolicyError`, a
+-`VaultError` subclass.
++```{autoclass} vaultconfig.SchemaValidationError
++```
+ 
+-```{autoclass} vaultconfig.secrets.FileVault
++## Obscuring API
++
++Obscuring is reversible concealment, not encryption or secret storage. See {doc}`configuration` for schema and CLI use, and {doc}`security` for the trust boundary.
++
++```{autoclass} vaultconfig.Obscurer
+ :members:
+ :show-inheritance:
+ ```
+ 
+-```{autoclass} vaultconfig.secrets.VaultPassphrasePolicyError
++```{autofunction} vaultconfig.create_obscurer_from_bytes
++```
++
++```{autofunction} vaultconfig.create_obscurer_from_hex
++```
++
++```{autofunction} vaultconfig.create_obscurer_from_passphrase
++```
++
++```{autofunction} vaultconfig.obscure.obscure
++```
++
++```{autofunction} vaultconfig.obscure.reveal
++```
++
++```{autofunction} vaultconfig.obscure.is_obscured
++```
++
++## Configuration encryption API
++
++The `vaultconfig.crypt` module implements V1 configuration-file encryption. See {doc}`encryption` for the CLI and password-source workflow and {doc}`security` for cryptographic parameters and limitations.
++
++```{autofunction} vaultconfig.crypt.derive_key
++```
++
++```{autofunction} vaultconfig.crypt.encrypt
++```
++
++```{autofunction} vaultconfig.crypt.decrypt
++```
++
++```{autofunction} vaultconfig.crypt.is_encrypted
++```
++
++```{autofunction} vaultconfig.crypt.get_password
++```
++
++```{autofunction} vaultconfig.crypt.check_password
++```
++
++```{autoclass} vaultconfig.EncryptionError
++```
++
++```{autoclass} vaultconfig.DecryptionError
++```
++
++```{autoclass} vaultconfig.InvalidPasswordError
++```
++
++## Secret-storage API
++
++The secret API is documented separately to keep its lifecycle and backend limits together. See {doc}`secrets` for FileVault and KeyringVault usage, and {doc}`agent` for local-agent access.
++
++```{autodata} vaultconfig.secrets.DEFAULT_MIN_PASSPHRASE_LENGTH
++```
++
++```{autoclass} vaultconfig.secrets.SecretStore
+ :members:
+-:show-inheritance:
+ ```
+ 
+-```{autoclass} vaultconfig.secrets.KeyringVault
++```{autoclass} vaultconfig.secrets.CreateOnlySecretStore
+ :members:
+-:show-inheritance:
+ ```
+ 
+-```{autoclass} vaultconfig.secrets.SecretStore
++```{autoclass} vaultconfig.secrets.ListableSecretStore
+ :members:
+-:show-inheritance:
+ ```
+ 
+-```{autoclass} vaultconfig.secrets.FileVaultInfo
++```{autoclass} vaultconfig.secrets.FileVault
+ :members:
+ :show-inheritance:
+ ```
+ 
+-```{autoclass} vaultconfig.secrets.SecretBackendInfo
++```{autoclass} vaultconfig.secrets.FileVaultInfo
+ :members:
+ :show-inheritance:
+ ```
+ 
+-```{autoclass} vaultconfig.secrets.CreateOnlySecretStore
++```{autoclass} vaultconfig.secrets.KeyringVault
+ :members:
+ :show-inheritance:
+ ```
+ 
+-```{autoclass} vaultconfig.secrets.SecretExistsError
++```{autoclass} vaultconfig.secrets.SecretBackendInfo
+ :members:
+ :show-inheritance:
+ ```
+ 
+-## Encryption and obscuring
++```{autoclass} vaultconfig.secrets.VaultError
++```
+ 
+-```{automodule} vaultconfig.crypt
+-:members:
+-:undoc-members:
++```{autoclass} vaultconfig.secrets.VaultFormatError
++```
++
++```{autoclass} vaultconfig.secrets.VaultLockedError
++```
++
++```{autoclass} vaultconfig.secrets.VaultUnlockError
++```
++
++```{autoclass} vaultconfig.secrets.VaultPermissionError
+ ```
+ 
+-```{automodule} vaultconfig.obscure
++```{autoclass} vaultconfig.secrets.VaultConflictError
++```
++
++```{autoclass} vaultconfig.secrets.VaultPassphrasePolicyError
+ :members:
+-:undoc-members:
++```
++
++```{autoclass} vaultconfig.secrets.SecretExistsError
++```
++
++```{autoclass} vaultconfig.secrets.SecretNotFoundError
++```
++
++```{autoclass} vaultconfig.secrets.SecretStoreUnavailableError
+ ```
+ 
+ ## Migration from 0.2.x
+ 
+-The 0.3 line adds the separate `vaultconfig.secrets` API. Existing V1 configuration
+-encryption remains a distinct format; VaultConfig does not convert V1 files to V2 secret
+-vaults automatically.
++The 0.3 line adds the separate `vaultconfig.secrets` API. Existing V1 configuration encryption remains a distinct format; VaultConfig does not convert V1 files to V2 secret vaults automatically.
+ 
+-`vaultconfig init` creates a directory. Its `--format` option applies to that invocation
+-and is not saved as a directory setting. If automation previously passed
+-`init --encrypt`, remove that option and choose an explicit configuration-encryption
+-operation such as `create --encrypted` or `encrypt set`.
++`vaultconfig init` creates a directory. Its `--format` option applies to that invocation and is not saved as a directory setting. If automation previously passed `init --encrypt`, remove that option and choose an explicit configuration-encryption operation such as `create --encrypted` or `encrypt set`.
+ 
+-The `ConfigManager` API remains available. Review the command-specific help when
+-updating scripts because directory option aliases differ by command. The `run` command
+-supports both `--uppercase` and `--no-uppercase`; the default environment-variable
+-prefix is empty.
++The `ConfigManager` API remains available. Review command-specific help when updating scripts because directory option aliases differ by command. The `run` command supports both `--uppercase` and `--no-uppercase`; the default environment-variable prefix is empty.
+diff --git a/docs/cli.md b/docs/cli.md
+index bd12c30..2fe7046 100644
+--- a/docs/cli.md
++++ b/docs/cli.md
+@@ -1,167 +1,72 @@
+ # Command-line reference
+ 
+-The `vaultconfig` command manages configuration files. Run `vaultconfig --help` or
+-`vaultconfig <command> --help` for the options supported by the installed version.
+-
+-## Directory and format selection
+-
+-If no directory is supplied, the CLI uses its platform default: `~/.config/vaultconfig`
+-on Linux and macOS, or `%APPDATA%\vaultconfig` on Windows. `VAULTCONFIG_DIR` overrides
+-that default.
+-
+-Commands expose different directory option aliases: for example, `init` and `set` use
+-`-d`, while `get`, `create`, and `export` use `-C`. Most accept the long option
+-`--config-dir`; `list` instead uses `--dir` and also accepts a positional directory.
+-Check the command-specific help rather than assuming short aliases are uniform.
+-
+-Commands that autodetect the configuration format accept a single format in the
+-directory. If multiple formats are present, specify `--format`. TOML is used as the
+-default when no format is detected. Managed YAML files support `.yaml` and `.yml`.
+-
+-## Create and read configurations
+-
+-```bash
+-vaultconfig init --config-dir ./app-config --format toml
+-vaultconfig set --config-dir ./app-config --create database host=localhost port=5432
+-vaultconfig get --config-dir ./app-config database host
+-vaultconfig show --config-dir ./app-config database --output json
+-vaultconfig list --dir ./app-config --output plain
+-```
+-
+-`init` creates the directory and reports the format used for that invocation. It does
+-not persist a format setting or enable encryption. `set --create` creates the
+-configuration when it is absent. `get` and `show` can reveal values that were previously
+-obscured when passed `--reveal`.
+-
+-Use `--obscure` only when you explicitly want reversible concealment of an assigned
+-string:
+-
+-```bash
+-vaultconfig set --config-dir ./app-config --obscure database password=VALUE
+-```
+-
+-This is not a substitute for encrypted storage. Avoid placing literal credentials in
+-shell history.
+-
+-## Import and export
+-
+-```bash
+-vaultconfig import --config-dir ./app-config database --from-file database.json
+-vaultconfig export --config-dir ./app-config database --export-format json --output database.json
+-```
+-
+-Import accepts JSON, YAML, TOML, or INI. It autodetects the input format when
+-`--import-format` is omitted and refuses to replace an existing configuration unless
+-`--overwrite` is supplied. Export supports JSON, YAML, and TOML. Both commands support
+-repeated `--include` and `--exclude` filters; export also supports `--reveal`.
+-
+-## Execute with environment variables
+-
+-`run` flattens nested values, normalizes dotted and hyphenated keys to underscores, and
+-converts keys to uppercase by default. Its prefix defaults to the empty string, not the
+-configuration name.
+-
+-```bash
+-vaultconfig run --config-dir ./app-config --prefix DB_ database python app.py
+-vaultconfig run --config-dir ./app-config --no-uppercase database python app.py
+-vaultconfig run --config-dir ./app-config --no-override database python app.py
+-```
+-
+-`export-env` supports Bash, Zsh, Fish, Nushell, and PowerShell. Use `--dry-run` to
+-inspect a preview before evaluating generated shell commands. Its default prefix is also
+-empty.
+-
+-```bash
+-vaultconfig export-env --config-dir ./app-config database --prefix DB_ --shell bash --dry-run
+-```
+-
+-Both `run` and `export-env` support `--uppercase` and `--no-uppercase`.
+-
+-## Configuration-file encryption
+-
+-The CLI provides V1 configuration-file encryption separately from directory
+-initialization. `create --encrypted` creates one encrypted configuration. `encrypt set`
+-sets or changes directory-level encryption for the loaded configurations;
+-`encrypt check` reports status, and `encrypt remove` removes encryption. The
+-`encrypt-file`, `decrypt-file`, `encrypt-dir`, and `decrypt-dir` commands offer file-
+-and directory-level operations.
+-
+-```bash
+-vaultconfig create --config-dir ./app-config --encrypted database
+-vaultconfig encrypt set --config-dir ./app-config
+-vaultconfig encrypt check --config-dir ./app-config
+-```
+-
+-Password prompts and password-related environment variables are described in
+-{doc}`security`. V1 configuration encryption is distinct from the V2 `FileVault` format.
+-
+-## Command groups
+-
+-## FileVault secrets and local agent
+-
+-`secret init` creates an empty V2 FileVault. Use `--vault-file PATH` for an explicit
+-path or `--vault NAME` for a metadata-only profile in `vaults.toml`. `secret create`
+-refuses to replace an existing name, while `secret set` may replace it. Values are
+-entered at a hidden prompt by default, or supplied through `--stdin` or `--fd FD`.
+-Secret values are not accepted as positional or option arguments.
+-
+-`secret get NAME` checks for the named secret without printing its value. Add `--stdout`
+-only when the receiving command or pipeline should receive the value. Add
+-`--agent-required` to fail immediately if the local agent is unavailable or locked. That
+-mode never prompts and never falls back to opening FileVault directly. `secret list`,
+-`secret inspect`, `secret delete`, and `secret passwd` list names, report non-secret
+-vault metadata, delete entries, and change the vault passphrase.
+-
+-The local agent commands are:
+-
+-```bash
+-vaultconfig agent start --background
+-vaultconfig agent unlock backup --ttl 8h
+-vaultconfig agent status
+-vaultconfig agent lock
+-vaultconfig agent stop
+-```
+-
+-The optional agent is POSIX-only and starts locked. `unlock` prompts for the passphrase.
+-`--ttl 0` disables the session expiry timer. `lock` locks all vault sessions, and `stop`
+-locks sessions before stopping the agent. The agent uses a private Unix socket and has
+-no TCP or HTTP listener.
+-
+-`secret run` resolves every requested secret before creating the child process. It never
+-uses a shell and does not substitute secrets into arguments:
+-
+-```bash
+-vaultconfig secret run --vault backup --agent-required \
+-    --env GH_TOKEN=github/personal -- github-backup
+-vaultconfig secret run --vault backup --stdin imap/password -- mbsync -a
+-vaultconfig secret run --vault backup --fd 3=signing/key -- signer
+-vaultconfig secret run --vault backup \
+-    --runtime-file TOKEN_FILE=chatgpt/session --require-volatile-runtime -- exporter
+-```
+-
+-Environment injection exposes the value in the child environment. Use stdin or a
+-supported inherited file descriptor when the program accepts them. On supported POSIX
+-systems, `--fd` uses an anonymous memory-backed descriptor. Runtime files are created
+-with random names and mode `0600` under the private runtime directory, then unlinked
+-after the child exits. Unlinking is not secure deletion. `--require-volatile-runtime`
+-succeeds only when Linux mount information verifies that the runtime directory is on
+-`tmpfs` or `ramfs`; it fails closed when that policy cannot be verified. See
+-{doc}`secrets` and {doc}`security` for limits and recovery behavior.
+-
+-See {doc}`agent` for profiles, lifecycle details, and deployment guidance.
+-
+-| Command                                    | Purpose                                                |
+-| ------------------------------------------ | ------------------------------------------------------ |
+-| `init`, `create`, `set`, `unset`, `delete` | Create and change configuration files and values       |
+-| `list`, `show`, `get`                      | Inspect configurations and values                      |
+-| `import`, `export`                         | Read and write interchange formats                     |
+-| `run`, `export-env`                        | Provide configuration values to processes or shells    |
+-| `encrypt`, `encrypt-file`, `encrypt-dir`   | Encrypt configuration files                            |
+-| `decrypt-file`, `decrypt-dir`              | Remove configuration-file encryption                   |
+-| `encryption`                               | Show encryption status                                 |
+-| `copy`, `rename`                           | Copy or rename a configuration                         |
+-| `validate`                                 | Validate a configuration against a YAML or JSON schema |
+-| `obscure generate-key`                     | Generate a custom key for reversible obscuring         |
+-| `secret`, `agent`                          | Manage FileVault secrets and the local secret agent    |
+-
+-For the exact options and defaults, use the CLI help for each command.
++Use `vaultconfig --help` to list top-level commands, `vaultconfig --version` to print the installed version, or `vaultconfig COMMAND --help` for that command's exact options and defaults.
++
++## Configuration directory and format
++
++An explicit `--config-dir` takes precedence over `VAULTCONFIG_DIR`. Otherwise, Unix-like systems use `$XDG_CONFIG_HOME/vaultconfig` when set, or `~/.config/vaultconfig`; Windows uses `%APPDATA%\vaultconfig`, falling back to `~/vaultconfig` when `APPDATA` is unset. Some commands use aliases such as `-d`, `-C`, or `--dir`; check the individual help.
++
++Format selection is per command, not saved in the directory. `init` defaults to TOML. Commands that autodetect format use the selected or detected format; if a directory contains multiple managed formats, specify `--format`. Managed formats are TOML, YAML, and INI. Import also accepts JSON.
++
++## Command index
++
++This index lists each implemented leaf command. The first column is checked against the installed Click command tree by the documentation tests.
++
++| Command | Argument shape | Purpose |
++|---|---|---|
++| `vaultconfig init` | Options | Create or initialize a configuration directory. |
++| `vaultconfig list` | `[CONFIG_DIR]` | List configuration names and encryption state. |
++| `vaultconfig show` | `NAME` | Display one configuration, optionally revealing obscured values. |
++| `vaultconfig create` | `NAME` | Create a configuration, optionally encrypted. |
++| `vaultconfig set` | `NAME ASSIGNMENTS...` | Set configuration values or create a missing configuration. |
++| `vaultconfig get` | `NAME KEY` | Read one configuration value. |
++| `vaultconfig unset` | `NAME KEYS...` | Remove keys from a configuration. |
++| `vaultconfig delete` | `NAME` | Delete a configuration. |
++| `vaultconfig copy` | `SOURCE DEST` | Copy one configuration to another name. |
++| `vaultconfig rename` | `OLD_NAME NEW_NAME` | Rename a configuration. |
++| `vaultconfig validate` | `NAME` | Validate a configuration against a schema. |
++| `vaultconfig import` | `NAME` | Import a configuration from a file. |
++| `vaultconfig export` | `NAME` | Export a configuration to a file or stdout. |
++| `vaultconfig export-env` | `NAME` | Render configuration values as shell environment commands. |
++| `vaultconfig run` | `NAME COMMANDLINE...` | Run a command with configuration values in its environment. |
++| `vaultconfig encrypt set` | Options | Set directory-level encryption for managed configurations. |
++| `vaultconfig encrypt check` | Options | Report encryption status for configurations. |
++| `vaultconfig encrypt remove` | Options | Remove directory-level configuration encryption. |
++| `vaultconfig encrypt-file` | `NAME` | Encrypt one configuration file. |
++| `vaultconfig decrypt-file` | `NAME` | Decrypt one configuration file. |
++| `vaultconfig encrypt-dir` | Options | Encrypt all managed configurations in a directory. |
++| `vaultconfig decrypt-dir` | Options | Decrypt all managed configurations in a directory. |
++| `vaultconfig encryption status` | Options | Show encryption status. |
++| `vaultconfig obscure generate-key` | Options | Generate a custom key for reversible obscuring. |
++| `vaultconfig secret init` | Options | Initialize an encrypted FileVault. |
++| `vaultconfig secret create` | `NAME` | Add a secret, refusing to replace an existing name. |
++| `vaultconfig secret set` | `NAME` | Create or replace a secret. |
++| `vaultconfig secret get` | `NAME` | Check for a secret or deliberately print it with `--stdout`. |
++| `vaultconfig secret delete` | `NAME` | Delete a secret entry. |
++| `vaultconfig secret list` | Options | List secret names without values. |
++| `vaultconfig secret inspect` | Options | Inspect validated vault metadata without unlocking it. |
++| `vaultconfig secret passwd` | Options | Change the vault passphrase. |
++| `vaultconfig secret run` | `[COMMAND]...` | Deliver selected secrets to a child process. |
++| `vaultconfig agent start` | Options | Start the POSIX agent, locked. |
++| `vaultconfig agent unlock` | `VAULT` | Unlock a named profile with a hidden passphrase prompt. |
++| `vaultconfig agent lock` | Options | Lock all active agent vault sessions. |
++| `vaultconfig agent status` | Options | Show agent availability and vault lock state. |
++| `vaultconfig agent stop` | Options | Lock sessions and stop the agent. |
++
++## Configuration commands
++
++`init` creates the directory but does not save a format preference. `set --create` can create the configuration when it is missing. `show` uses `--reveal` to display values that were stored with reversible obscuring. Obscuring is not encryption; use {doc}`configuration` for field and schema behavior.
++
++The `import` command accepts JSON, YAML, TOML, or INI and refuses to replace an existing configuration unless `--overwrite` is supplied. `export` supports JSON, YAML, and TOML. Both commands support repeated include and exclude filters. See {doc}`configuration` for examples and format semantics.
++
++`run` flattens nested values and normalizes key names. It uppercases variable names by default, and its environment prefix defaults to the empty string. Use `--no-uppercase` to preserve case. `export-env` supports Bash, Zsh, Fish, Nushell, and PowerShell; use `--dry-run` to inspect generated shell commands before evaluating them.
++
++## Configuration encryption
++
++`create --encrypted` creates one encrypted configuration. `encrypt set`, `encrypt check`, and `encrypt remove` manage directory-level encryption. The file and directory commands operate separately. See {doc}`encryption` for prompts, password sources, backup guidance, and the warning about `--password`: supplying a password in argv may expose it through shell history, process inspection, or command logs. The hidden prompt is the normal interactive path.
++
++## Secrets and local agent
++
++The secret CLI and vault profiles use FileVault. `KeyringVault` is available through the Python API, not as a CLI backend. The secret command group takes `--vault-file PATH` for direct selection or `--vault NAME` for a metadata-only profile. Secret values are entered at a hidden prompt or read through `--stdin` or `--fd`; they are not accepted as command arguments. `secret get` does not print a value unless `--stdout` is requested.
++
++`secret run` resolves values before starting the child, does not use a shell, and does not substitute secrets into argv. Environment, stdin, file-descriptor, and runtime-file delivery have different exposure and compatibility properties. `--agent-required` requires a named profile and fails rather than prompting or falling back to a direct FileVault read. See {doc}`secrets`, {doc}`agent`, and {doc}`security` for operation, deployment, and delivery boundaries.
+diff --git a/docs/conf.py b/docs/conf.py
+index 39f3119..146a8c9 100644
+--- a/docs/conf.py
++++ b/docs/conf.py
+@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.abspath("../vaultconfig"))
+ # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
+ 
+ project = "vaultconfig"
+-copyright = "2025, Holger Nahrstaedt"
++copyright = "2025-2026, Holger Nahrstaedt"
+ author = "Holger Nahrstaedt"
+ 
+ # -- General configuration ---------------------------------------------------
+@@ -53,8 +53,6 @@ napoleon_attr_annotations = True
+ 
+ # Autodoc settings
+ autodoc_default_options = {
+-    "members": True,
+-    "undoc-members": True,
+     "show-inheritance": True,
+     "member-order": "bysource",
+ }
+diff --git a/docs/configuration.md b/docs/configuration.md
+new file mode 100644
+index 0000000..f6a888e
+--- /dev/null
++++ b/docs/configuration.md
+@@ -0,0 +1,99 @@
++# Configuration guide
++
++Use configuration files for application settings that can be kept as ordinary files. Store credentials and tokens in a secret store instead. This guide covers VaultConfig's formats, Python API, CLI, schemas, obscuring, and configuration delivery to processes.
++
++## Choose a format
++
++| Format | Availability | Notes |
++|---|---|---|
++| TOML | Core installation | Default for `ConfigManager` and for a new CLI directory. |
++| INI | Core installation | Useful when an application already expects INI files. |
++| YAML | `vaultconfig[yaml]` extra | Managed `.yaml` and `.yml` files are supported. |
++
++A `ConfigManager` uses one format per instance. The CLI detects the format already present in a directory. If it finds more than one, pass `--format` explicitly. An empty directory defaults to TOML. `init --format` selects the format for that invocation. It does not save a directory-wide format setting.
++
++## Create and use a manager
++
++`ConfigManager` maps a configuration name to a file with the selected format's extension. The Python API defaults to TOML.
++
++```{doctest}
++>>> from tempfile import TemporaryDirectory
++>>> from vaultconfig import ConfigManager
++>>> with TemporaryDirectory() as directory:
++...     manager = ConfigManager(directory, format="toml")
++...     manager.add_config("database", {"host": "localhost", "port": 5432})
++...     entry = manager.get_config("database")
++...     print(entry.get("host"))
++localhost
++```
++
++`add_config` creates or updates a loaded entry and writes it to disk. If a file already exists but was not loaded into the manager, pass `overwrite=True` to replace it. `get_config` returns `None` when the named file does not exist. Use `list_configs` for loaded entries and `list_config_files` to list matching files without loading them.
++
++`ConfigEntry.get` accepts dotted paths for nested values. For example, `entry.get("database.host")` reads `host` inside a nested `database` mapping. A missing path returns the supplied default, or `None` by default. `get_all()` returns a mapping and reveals values marked sensitive by the schema; pass `reveal_secrets=False` to return the stored representation.
++
++## Validate with a schema
++
++Schemas validate and normalize mappings using Pydantic. A schema can also mark selected fields as sensitive. VaultConfig obscures those string values when saving and reveals them through `ConfigEntry`.
++
++```{doctest}
++>>> from tempfile import TemporaryDirectory
++>>> from vaultconfig import ConfigManager, FieldDef, create_simple_schema
++>>> schema = create_simple_schema({"password": FieldDef(str, sensitive=True)})
++>>> with TemporaryDirectory() as directory:
++...     manager = ConfigManager(directory, format="toml", schema=schema)
++...     manager.add_config("database", {"password": "supplied-at-runtime"})
++...     entry = manager.get_config("database")
++...     print(entry.get("password"))
++supplied-at-runtime
++```
++
++For nested Pydantic models, mark the field with `json_schema_extra={"sensitive": True}`. VaultConfig discovers nested sensitive paths and obscures matching string values when saving.
++
++```{warning}
++Obscuring is reversible concealment. It is not encryption and is not secret storage. A reader who can access the file and the package or key can reveal the value. Do not use it to protect credentials.
++```
++
++For one-off CLI updates, `vaultconfig set --obscure` requests the same kind of concealment for the assigned string. The default obscuring key is part of the package. A custom key does not turn obscuring into encryption. See {doc}`security` for the security boundary.
++
++## Use the CLI
++
++Use the long `--config-dir` option in guides. Short aliases and directory option names differ between commands, so use the CLI reference for exact syntax.
++
++```bash
++vaultconfig init --config-dir ./app-config --format toml
++vaultconfig set --config-dir ./app-config --create database host=localhost port=5432
++vaultconfig get --config-dir ./app-config database host
++vaultconfig unset --config-dir ./app-config database port
++vaultconfig delete --config-dir ./app-config database
++```
++
++`set` and `get` accept dotted paths for nested values. `copy` and `rename` operate on named configuration files. Use `validate` to check a configuration against a JSON or YAML schema file.
++
++## Import and export
++
++The CLI imports JSON, YAML, TOML, or INI data and exports JSON, YAML, or TOML. Use `--from-file` to select an import source and `--output` to write an export to a file. Import refuses to replace an existing configuration unless `--overwrite` is given. Include and exclude filters are available for selecting values.
++
++```bash
++vaultconfig import --config-dir ./app-config database --from-file database.json
++vaultconfig export --config-dir ./app-config database --export-format json --output database.json
++```
++
++## Use configuration in a process
++
++`export-env` formats configuration values as shell environment assignments. Use `--dry-run` to inspect the generated commands before evaluating them. `run` starts a child process with flattened configuration values in its environment. Both commands use an empty prefix by default; set `--prefix` when the application expects one.
++
++```bash
++vaultconfig export-env --config-dir ./app-config database --prefix DB_ --shell bash --dry-run
++vaultconfig run --config-dir ./app-config --prefix DB_ database python app.py
++```
++
++These commands are for ordinary configuration values. For credential delivery, use `secret run` and select a channel supported by the child process. See {doc}`agent`.
++
++## Errors and next steps
++
++Specify `--format` when a directory contains multiple managed formats. Install the YAML extra before using YAML configuration or YAML schemas. Schema failures are reported as validation errors rather than silently saving invalid data.
++
++Next:
++- {doc}`encryption` for whole-configuration protection at rest
++- {doc}`secrets` for individual credentials and tokens
++- {doc}`cli` for command options and defaults
+diff --git a/docs/encryption.md b/docs/encryption.md
+new file mode 100644
+index 0000000..bf115f1
+--- /dev/null
++++ b/docs/encryption.md
+@@ -0,0 +1,59 @@
++# Configuration-file encryption
++
++Use configuration-file encryption when an entire configuration file must be protected at rest. For individual credentials or tokens, use {doc}`secrets` instead. This page covers the workflow; algorithms and security limits belong to {doc}`security`.
++
++## When to use it
++
++Configuration-file encryption protects the bytes of a complete configuration while it is stored. VaultConfig decrypts the file when it is loaded for use. It does not protect values from a process that has already unlocked the file, and it does not replace secret storage for individual credentials.
++
++Use obscuring only for reversible concealment from casual viewing. Obscuring is not encryption. A FileVault is a separate secret-storage format and API. These mechanisms are not interchangeable.
++
++## Encrypt one configuration
++
++Initialize a configuration directory, then create the encrypted configuration. Both the configuration values and encryption password are entered interactively:
++
++```bash
++vaultconfig init --config-dir ./app-config --format toml
++vaultconfig create --config-dir ./app-config --encrypted database
++```
++
++To encrypt an existing configuration, use `encrypt-file`. Without `--password`, the command prompts twice without echoing the password:
++
++```bash
++vaultconfig encrypt-file database --config-dir ./app-config
++```
++
++`decrypt-file` removes encryption from one named file and leaves it stored as plaintext. For current options, see {doc}`cli`.
++
++## Manage encryption for a directory
++
++The grouped commands provide one directory-level lifecycle. `encrypt set` applies a password to the configurations loaded from the selected directory and format. The command prompts for the new password twice when `--password` is not supplied. `encrypt check` reports which files are encrypted. `encrypt remove` removes encryption and stores the files as plaintext, after a confirmation prompt unless `--yes` is used.
++
++```bash
++vaultconfig encrypt set --config-dir ./app-config
++vaultconfig encrypt check --config-dir ./app-config
++vaultconfig encrypt remove --config-dir ./app-config
++```
++
++For a directory containing more than one managed format, specify `--format`. Back up configuration files before changing encryption, then verify the expected files and status.
++
++## Password sources
++
++For normal CLI use, let VaultConfig prompt without echoing. The `--password` option remains supported, but placing a password in an argument may expose it through shell history, process inspection, or command logs. Do not use a literal password in examples or automation commands.
++
++Python callers can pass a password to `ConfigManager` and change directory-level encryption with `set_encryption_password`. For an individual loaded configuration, use `encrypt_config` or `decrypt_config`.
++
++For CLI loading, VaultConfig first checks the per-configuration `VAULTCONFIG_PASSWORD_<CONFIG_NAME>` variable, then the manager-level `VAULTCONFIG_PASSWORD`. If neither supplies a password, the decryption flow checks `VAULTCONFIG_PASSWORD_COMMAND` and then prompts when a terminal is available. Python callers can pass `password=` to `ConfigManager`; otherwise the same password-command and prompt fallbacks apply. The password command is parsed into arguments and run without a shell, with a 30-second timeout. A configured command that fails or times out is an error, not a reason to fall back to a prompt. Avoid placing secrets in environments where other processes or diagnostics can read them.
++
++## Backup and recovery
++
++There is no password reset or recovery path. Keep a protected backup of the encrypted configuration and keep its password separately. Before removing encryption, verify that the decrypted files are readable and that an appropriate backup exists. Losing the password makes the encrypted configuration unrecoverable.
++
++## Security details
++
++V1 configuration-file encryption, V2 FileVault storage, OS keyring storage, and obscuring have different formats and trust boundaries. See {doc}`security` for the threat model, cryptographic parameters, file behavior, and recovery limitations.
++
++Next:
++- {doc}`configuration` for formats, schemas, and ordinary configuration use
++- {doc}`secrets` for individual secret storage
++- {doc}`cli` for all encryption command forms
+diff --git a/docs/examples.md b/docs/examples.md
+index 869afeb..825947f 100644
+--- a/docs/examples.md
++++ b/docs/examples.md
+@@ -1,76 +1,13 @@
+-# Examples
++# Examples and recipes
+ 
+-These examples use APIs and commands included in VaultConfig. For complete behavior and
+-security limits, see {doc}`quickstart`, {doc}`cli`, and {doc}`security`.
++Use these after the {doc}`quickstart`. The shared concepts and security boundaries are documented in {doc}`configuration` and {doc}`security`.
+ 
+-For the dedicated-user Synology Task Scheduler pattern, see
+-{doc}`examples/synology-backup`.
++| Example | What it demonstrates | Source |
++|---|---|---|
++| INI | `DEFAULT` sections and inherited values | [Runnable examples](https://github.com/nixwerk/vaultconfig/tree/main/examples/ini_config) |
++| TOML | Nested configuration and type preservation | [Runnable examples](https://github.com/nixwerk/vaultconfig/tree/main/examples/toml_config) |
++| YAML | Optional YAML format | [Runnable examples](https://github.com/nixwerk/vaultconfig/tree/main/examples/yaml_config) |
++| Custom obscurer | Custom key construction and reversible obscuring | [Python example](https://github.com/nixwerk/vaultconfig/blob/main/examples/custom_cipher_key_example.py) |
++| Synology DSM backup | Agent-backed scheduled backup deployment | {doc}`examples/synology-backup` |
+ 
+-## Schema-marked sensitive configuration
+-
+-A schema must explicitly mark a value sensitive. That value is then obscured when saved
+-and revealed by `ConfigEntry.get`:
+-
+-```python
+-from pathlib import Path
+-from vaultconfig import ConfigManager, FieldDef, create_simple_schema
+-
+-schema = create_simple_schema({"password": FieldDef(str, sensitive=True)})
+-manager = ConfigManager(
+-    config_dir=Path("./app-config"),
+-    format="toml",
+-    schema=schema,
+-)
+-manager.add_config("database", {"password": "value supplied by the application"})
+-
+-entry = manager.get_config("database")
+-if entry is not None:
+-    password = entry.get("password")
+-```
+-
+-Obscuring is reversible and does not protect the value from someone who can read the
+-file and use the package. Use encrypted storage when protection at rest is required.
+-
+-## Import, inspect, and execute from the CLI
+-
+-```bash
+-vaultconfig import --config-dir ./app-config database --from-file database.yaml
+-vaultconfig show --config-dir ./app-config database --output json
+-vaultconfig run --config-dir ./app-config --prefix DB_ database python app.py
+-```
+-
+-The `run` prefix defaults to the empty string. Use `vaultconfig run --help` for the
+-current options.
+-
+-## Store a secret in a file vault
+-
+-Initialize a new vault once, then explicitly unlock it for operations:
+-
+-```python
+-from getpass import getpass
+-from pathlib import Path
+-from vaultconfig.secrets import FileVault
+-
+-vault = FileVault(Path.home() / ".local/share/example/credentials.vault")
+-vault.initialize(getpass("Choose a passphrase: "))
+-
+-with vault.open(getpass("Unlock the vault: ")) as store:
+-    store.set_secret("service-token", "value supplied by the application")
+-```
+-
+-Initialization refuses to overwrite an existing vault. For repeatedly run programs,
+-provision the vault separately and do not call `initialize` on every startup.
+-
+-## Use an OS keyring
+-
+-```python
+-from vaultconfig.secrets import KeyringVault
+-
+-store = KeyringVault(service="example:mail")
+-store.set_secret("alice@example.net", "value supplied by the application")
+-secret = store.get_secret("alice@example.net")
+-```
+-
+-Install `vaultconfig[keyring]` and configure an accepted native OS keyring before using
+-this example. Keyring availability and access policy depend on the operating system and
+-user session.
++For FileVault, KeyringVault, and secret-delivery examples, see {doc}`secrets` and {doc}`agent`.
+diff --git a/docs/examples/synology-backup.md b/docs/examples/synology-backup.md
+index ff2af92..4070afa 100644
+--- a/docs/examples/synology-backup.md
++++ b/docs/examples/synology-backup.md
+@@ -1,27 +1,25 @@
+ # Synology DSM backup deployment
+ 
+-This guide describes a deployment pattern, not a claim that VaultConfig has been run on
+-every DSM version or Synology model. Verify filesystem permissions, runtime mounts,
+-scheduler environments, and package paths on the target NAS.
++This is a deployment pattern, not a claim that VaultConfig has been tested on every DSM version or Synology model. Verify permissions, mount behavior, scheduler environment, and executable paths on the target NAS.
+ 
+-## Separate operating-system users
++## Separate OS accounts and vault path
+ 
+-Use one account for backup data and credentials, such as `backupsvc`, and a different
+-account for coding tools, such as `pisvc`. Do not grant the coding account access to the
+-backup vault or agent runtime directory. The agent's access boundary is the OS user, not
+-an individual process or secret.
++Run backup jobs as a dedicated account such as `backupsvc`. Keep the backup vault, profile, and agent runtime inaccessible to coding tools running under another account.
+ 
+-| Resource                              |                   `backupsvc` |                       `pisvc` |
+-| ------------------------------------- | ----------------------------: | ----------------------------: |
+-| Backup FileVault and profile          |                    Read/write |                          None |
+-| Agent socket and runtime directory    |                    Read/write |                          None |
+-| IMAP, GitHub, and ChatGPT backup data |               Required access | None unless explicitly needed |
+-| Coding projects                       | None unless explicitly needed |                    Read/write |
+-| Backup credentials                    |                           Yes |                            No |
++| Resource | `backupsvc` | `pisvc` |
++|---|---|---|
++| Backup vault and profile | Read/write | None |
++| Agent runtime and socket | Read/write | None |
++| Backup credentials | Required access | None unless explicitly needed |
++| Coding projects | None unless explicitly needed | Read/write |
+ 
+-Create the V2 FileVault and profile as `backupsvc`. Keep the encrypted vault, profile,
+-and parent directories accessible only to that account. The profile contains metadata
+-only:
++As `backupsvc`, create a protected vault at the selected shared-folder path:
++
++```bash
++vaultconfig secret init --vault-file /volume1/private/vaultconfig/backup.vault
++```
++
++Add a metadata-only profile to `~/.config/vaultconfig/vaults.toml`:
+ 
+ ```toml
+ [backup]
+@@ -30,39 +28,21 @@ path = "/volume1/private/vaultconfig/backup.vault"
+ agent = true
+ ```
+ 
+-Initialize the vault as `backupsvc` with a hidden passphrase prompt before using that
+-profile:
++Use a directory owned by `backupsvc` with private permissions. Keep the encrypted backup separate from its passphrase. See {doc}`../secrets` for FileVault backup and recovery limits.
+ 
+-```bash
+-vaultconfig secret init --vault-file /volume1/private/vaultconfig/backup.vault
+-```
+-
+-Add entries using a hidden prompt or stdin/file-descriptor input. Do not put secret
+-values or the vault passphrase in scheduler arguments, scripts, or profile files.
+-
+-Keep an encrypted backup of the vault in a separate protected location and store its
+-passphrase separately. A lost FileVault passphrase cannot be recovered. The agent does
+-not change the V2 format and does not provide a passphrase recovery mechanism.
++## Choose and verify the runtime path
+ 
+-## Runtime directory setup
+-
+-All agent and client invocations must use the same runtime directory. Set
+-`VAULTCONFIG_RUNTIME_DIR` in the boot task, manual unlock session, and scheduled jobs.
+-For example, an administrator may choose a per-user path below `/tmp`:
++Choose a runtime directory available to `backupsvc` at boot and in scheduler tasks. For example:
+ 
+ ```sh
+ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
+ ```
+ 
+-Check that the chosen path and its parent components are not symlinks, that the agent
+-can create it, and that the final directory is owned by `backupsvc` with mode `0700`.
+-The agent rejects unsafe permissions and paths. Do not assume that a path named `/tmp`
+-is volatile on a particular DSM release. The `--require-volatile-runtime` option accepts
+-only Linux mount information that verifies the selected runtime directory is on `tmpfs`
+-or `ramfs`.
++Do not assume `/tmp` is volatile on the installed DSM release. Verify ownership, mode `0700`, symlinks, and the actual mount. `--require-volatile-runtime` is Linux-specific and accepts only a runtime mount verified as `tmpfs` or `ramfs`. See {doc}`../security` for runtime-file limits.
++
++## Start locked at boot, unlock manually
+ 
+-A boot wrapper can set the environment and start the agent. Configure the DSM Task
+-Scheduler task to run as `backupsvc`:
++Install VaultConfig and the backup clients in that account's virtual environment. Configure DSM Task Scheduler to run this wrapper as `backupsvc`, using the installed virtual environment path:
+ 
+ ```sh
+ #!/bin/sh
+@@ -71,13 +51,7 @@ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
+ exec /path/to/backupsvc/venv/bin/vaultconfig agent start --background
+ ```
+ 
+-The agent starts locked. The boot task must not try to unlock it or retrieve a
+-passphrase from a file, environment variable, keyring fallback, or another service.
+-
+-## Manual unlock after reboot
+-
+-After reboot, connect as `backupsvc` and unlock the vault interactively. Use the same
+-runtime directory selected by the boot task:
++The agent starts locked. Do not unlock it from the boot task or retrieve a passphrase from a script, argument, or environment variable. After each reboot, connect as `backupsvc` and unlock manually using the same runtime directory:
+ 
+ ```sh
+ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
+@@ -85,21 +59,13 @@ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
+ /path/to/backupsvc/venv/bin/vaultconfig agent unlock backup
+ ```
+ 
+-The passphrase prompt does not echo the input. The default TTL is `0`, meaning no
+-automatic expiry. To limit an unlock session, pass a duration such as `--ttl 8h`.
+-`agent lock` locks all sessions, and `agent stop` locks sessions before stopping the
+-agent. Scheduled jobs using `--agent-required` fail without prompting if the service is
+-stopped or locked.
+-
+-## DSM Task Scheduler examples
++The prompt does not echo the passphrase. Jobs that use `--agent-required` fail while the agent is unavailable or locked. See {doc}`../agent` for lifecycle and same-user boundaries.
+ 
+-Ensure each task runs as `backupsvc`, uses the same profile and runtime configuration,
+-and invokes the intended virtual environment executable.
++## DSM scheduled jobs
+ 
+-### Hourly IMAP synchronization
++Run each task as `backupsvc` and use the same runtime directory, profile, and virtual environment.
+ 
+-Configure `mbsync` with a `PassCmd` that explicitly asks the agent for the password. For
+-example:
++For IMAP synchronization, configure `mbsync` to request the value explicitly:
+ 
+ ```text
+ IMAPAccount personal
+@@ -109,78 +75,56 @@ PassCmd "env VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc /path/to/backups
+ TLSType IMAPS
+ ```
+ 
+-Stdout is the deliberate boundary that delivers the secret to `mbsync`. The scheduler
+-task can run:
++Run the synchronization command from its scheduled task:
+ 
+ ```sh
+ /path/to/backupsvc/venv/bin/mbsync -a
+ ```
+ 
+-### Daily GitHub backup
+-
+-If the backup program accepts an environment variable, inject only the token it needs:
++For a GitHub backup program that accepts an environment variable:
+ 
+ ```sh
+ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
+ /path/to/backupsvc/venv/bin/vaultconfig secret run \
+-    --vault backup \
+-    --agent-required \
+-    --env GH_TOKEN=github/personal \
+-    -- /path/to/github-backup --output /volume1/backup/github
++    --vault backup --agent-required \
++    --env GH_TOKEN=github/personal -- \
++    /path/to/github-backup --output /volume1/backup/github
+ ```
+ 
+-The child and its descendants can read or copy `GH_TOKEN`. Prefer stdin or a supported
+-file descriptor when the program offers those interfaces. VaultConfig does not
+-substitute secrets into argv or invoke a shell for the child.
+-
+-### ChatGPT exporter
+-
+-Use the exporter’s supported secret input. If it accepts an environment variable:
++For an exporter that requires a token-file path, use a runtime file only after verifying the volatile mount:
+ 
+ ```sh
+ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
+ /path/to/backupsvc/venv/bin/vaultconfig secret run \
+-    --vault backup \
+-    --agent-required \
+-    --env CHATGPT_TOKEN=chatgpt/session \
+-    -- /path/to/chatgpt-exporter --output /volume1/backup/chatgpt
++    --vault backup --agent-required \
++    --runtime-file CHATGPT_TOKEN_FILE=chatgpt/session \
++    --require-volatile-runtime -- \
++    /path/to/chatgpt-exporter
+ ```
+ 
+-Use stdin or a file descriptor instead when supported. If the exporter requires a path,
+-a runtime file is a last resort:
++The exporter must read `CHATGPT_TOKEN_FILE`. Secret-channel exposure and runtime-file limitations are covered in {doc}`../security`.
++
++## Smoke test and restore check
++
++On the target NAS, verify that:
++
++- The boot task runs as `backupsvc` and leaves the agent locked.
++- Startup, manual unlock, and every scheduled task use the same runtime directory.
++- Agent status reports locked after reboot; manual unlock works.
++- A job with `--agent-required` fails while locked, succeeds after unlock, and fails again after `agent lock`.
++- The selected runtime mount passes `--require-volatile-runtime` before any job depends on it.
++
++Test a backup using a separate restore copy, not the live vault. Run this as `backupsvc` and enter the passphrase at the prompt:
+ 
+ ```sh
+-/path/to/backupsvc/venv/bin/vaultconfig secret run \
+-    --vault backup \
+-    --agent-required \
+-    --runtime-file CHATGPT_TOKEN_FILE=chatgpt/session \
+-    --require-volatile-runtime \
+-    -- /path/to/chatgpt-exporter
++restore_dir=/volume1/private/vaultconfig/restore-check
++mkdir -m 700 "$restore_dir"
++cp /volume1/private/vaultconfig/backup.vault "$restore_dir/backup.vault"
++chmod 600 "$restore_dir/backup.vault"
++vaultconfig secret inspect --vault-file "$restore_dir/backup.vault"
++vaultconfig secret get --vault-file "$restore_dir/backup.vault" imap/personal
++rm -f "$restore_dir/backup.vault"
++rmdir "$restore_dir"
+ ```
+ 
+-The exporter must use `CHATGPT_TOKEN_FILE` as its token-file path. `secret run` sets
+-this variable for the child; the shell invoking `secret run` cannot see or expand the
+-generated path. The command succeeds only when the runtime filesystem is verified as
+-`tmpfs` or `ramfs`; otherwise it fails closed. Runtime files are mode `0600` and
+-unlinked after child termination, but unlinking is not secure deletion. Without
+-volatile-runtime enforcement, do not assume the file was kept off persistent storage.
+-
+-## Deployment checks on the target NAS
+-
+-Before relying on scheduled backups, verify these items on the actual DSM installation:
+-
+-- The boot task runs as `backupsvc` and starts the agent locked.
+-- The profile, vault, and runtime directory have the intended owner and permissions.
+-- The same `VAULTCONFIG_RUNTIME_DIR` is used by startup, unlock, and jobs.
+-- Manual post-reboot unlock works and does not leave a passphrase in a script, argument
+-  list, or environment variable.
+-- `agent lock` blocks a subsequent `secret get --agent-required` request.
+-- IMAP, GitHub, and ChatGPT jobs fail closed when the agent is unavailable or locked,
+-  and complete only after manual unlock.
+-- The runtime mount is verified through `/proc/self/mountinfo` before enabling
+-  `--require-volatile-runtime`.
+-- Encrypted vault backups can be restored with the separately protected passphrase.
+-
+-This guide does not claim that these hardware-specific checks have been performed.
+-Record the DSM model, DSM version, Python environment, runtime mount, and results when
+-carrying out the smoke test.
++The `get` command reports presence without printing the secret. Record the DSM model, DSM version, Python environment, runtime mount, and results; do not treat these checks as completed until performed on the target device.
+diff --git a/docs/index.md b/docs/index.md
+index 257af91..aacaefc 100644
+--- a/docs/index.md
++++ b/docs/index.md
+@@ -1,54 +1,66 @@
+-# VaultConfig documentation
+-
+-VaultConfig manages named application configuration files and provides a separate API
+-for storing secrets. TOML and INI are available with the core installation. YAML support
+-is optional.
+-
+-Configuration values are not automatically protected just because they are passwords.
+-Schema-marked sensitive fields and explicit CLI obscuring use reversible concealment.
+-Use configuration-file encryption or the dedicated secret-storage APIs when protection
+-at rest is required.
+-
+-## Short example
+-
+-This doctest creates a temporary TOML configuration, reads it back, and removes the
+-temporary directory when finished:
+-
+-```{doctest}
+->>> from tempfile import TemporaryDirectory
+->>> from vaultconfig import ConfigManager
+->>> with TemporaryDirectory() as directory:
+-...     manager = ConfigManager(directory)
+-...     manager.add_config("demo", {"endpoint": "https://example.test"})
+-...     entry = manager.get_config("demo")
+-...     print(entry.get("endpoint"))
+-https://example.test
+-```
++# VaultConfig
++
++VaultConfig manages local application configuration and provides separate storage for application secrets. Choose the feature that matches what you need to do.
++
++## Choose what you need
++
++| I want to… | Use | Start here |
++|---|---|---|
++| Manage normal application settings | `ConfigManager` or the configuration CLI | {doc}`quickstart`, {doc}`configuration` |
++| Validate configuration with a schema | `ConfigSchema` and `FieldDef` | {doc}`configuration` |
++| Hide a value from casual viewing | Obscuring | {doc}`configuration` and {doc}`security` |
++| Encrypt complete configuration files at rest | Configuration-file encryption | {doc}`encryption` |
++| Store individual credentials or tokens | `FileVault` or `KeyringVault` | {doc}`secrets` |
++| Keep a FileVault unlocked for same-user jobs | Local agent | {doc}`agent` |
++| Deliver a secret to a child process | `secret run` | {doc}`agent` |
++| Understand security boundaries | Threat and security model | {doc}`security` |
++| Find exact command syntax | CLI reference | {doc}`cli` |
++| Find Python classes and functions | Python API reference | {doc}`api` |
++
++## Start with configuration
++
++Configuration files hold ordinary application settings. Begin with the {doc}`quickstart` for a working CLI and Python example, then use the {doc}`configuration` guide for formats, schemas, import/export, and process use.
++
++## Start with secrets
++
++Store credentials and tokens separately from ordinary configuration. The {doc}`secrets` guide explains FileVault and OS keyring choices. Operators using scheduled jobs can continue to the {doc}`agent` guide and the {doc}`examples/synology-backup` recipe.
++
++## Security model
++
++Obscuring, configuration-file encryption, and secret storage are different mechanisms with different boundaries. Obscuring is reversible concealment, not encryption. See {doc}`security` for what each mechanism protects and does not protect.
+ 
+ ```{toctree}
+-:maxdepth: 2
+-:caption: User guide
++:maxdepth: 1
++:caption: Start here
+ 
+ installation
+ quickstart
+-cli
+-security
++```
++
++```{toctree}
++:maxdepth: 1
++:caption: Guides
++
++configuration
++encryption
+ secrets
+ agent
+-examples/synology-backup
+ examples
++examples/synology-backup
+ ```
+ 
+ ```{toctree}
+-:maxdepth: 2
+-:caption: API reference
++:maxdepth: 1
++:caption: Reference
+ 
++cli
+ api
++security
+ ```
+ 
+ ```{toctree}
+ :maxdepth: 1
+-:caption: Project information
++:caption: Project
+ 
+ changelog
+ architecture
+diff --git a/docs/installation.md b/docs/installation.md
+index 7ca1297..7579d39 100644
+--- a/docs/installation.md
++++ b/docs/installation.md
+@@ -6,52 +6,41 @@ VaultConfig supports Python 3.10 and later. Install the core package with pip:
+ pip install vaultconfig
+ ```
+ 
+-The core installation includes TOML and INI handlers. Install optional integrations only
+-when needed.
+-
+ ## Optional extras
+ 
+-```bash
+-pip install 'vaultconfig[yaml]'      # YAML configuration files
+-pip install 'vaultconfig[keyring]'   # KeyringVault integration
+-```
+-
+-YAML files may use either `.yaml` or `.yml`. `KeyringVault` also requires an available
+-native OS keyring backend accepted by VaultConfig. Installing the Python integration
+-does not configure the operating-system keyring.
+-
+-## Development and documentation
++| Extra | Install | Provides |
++|---|---|---|
++| YAML | `pip install 'vaultconfig[yaml]'` | YAML configuration files and YAML schemas. |
++| Keyring | `pip install 'vaultconfig[keyring]'` | Python integration for `KeyringVault`. The OS keyring must also be available and configured for the current user. |
++| Development | `pip install -e '.[dev]'` | Tests, lint, formatting, and contributor tools. |
++| Documentation | `pip install -e '.[docs]'` | Sphinx and the documentation extensions and theme. |
+ 
+-The `dev` extra provides pytest, pytest-cov, Ruff, mypy, pre-commit, build, twine, and
+-PyYAML. The `docs` extra provides Sphinx, MyST, the Read the Docs theme, autodoc type
+-hints, and image support. These extras are separate.
++The keyring extra does not configure or unlock an operating-system keyring. See {doc}`secrets` for supported backends and session requirements.
+ 
+-From a source checkout, install the complete contributor environment with:
++## Verify the installation
+ 
+ ```bash
+-pip install -e '.[dev,docs,yaml,keyring]'
++vaultconfig --help
++python -c 'from vaultconfig import ConfigManager; print(ConfigManager)'
+ ```
+ 
+-To install only the documentation dependencies:
+-
+-```bash
+-pip install -e '.[docs]'
+-```
++## Build the documentation
+ 
+-Build the HTML documentation from the repository root with:
++From a source checkout, install the docs extra and build with strict warnings:
+ 
+ ```bash
++pip install -e '.[docs]'
+ python docs/make.py html
+ ```
+ 
+-Or use `make -C docs html` on systems with GNU Make. Both paths run Sphinx in nitpicky,
+-warnings-as-errors mode.
++On systems with GNU Make, `make -C docs html` runs the same nitpicky, warnings-as-errors build.
+ 
+-## Verify the installation
++## Development
+ 
+-```bash
+-vaultconfig --help
+-python -c 'from vaultconfig import ConfigManager; print(ConfigManager)'
+-```
++For the complete contributor environment, install `pip install -e '.[dev,docs,yaml,keyring]'`.
++Run the test and lint commands from the repository root. See the [repository README](https://github.com/nixwerk/vaultconfig)
++for development commands.
+ 
+-For secret-store prerequisites and platform limits, see {doc}`secrets`.
++Next:
++- {doc}`quickstart` for configuration and secret-storage first steps
++- {doc}`configuration` for supported formats
+diff --git a/docs/quickstart.md b/docs/quickstart.md
+index 62a2dd0..e8e2ecc 100644
+--- a/docs/quickstart.md
++++ b/docs/quickstart.md
+@@ -1,94 +1,54 @@
+ # Quick start
+ 
+-This guide introduces the configuration API, sensitive-field handling, the CLI, and the
+-dedicated secret-storage API. For installation options, see {doc}`installation`.
++VaultConfig has two distinct uses: managing application configuration and storing application secrets. Choose the path you need, then continue to the relevant guide.
+ 
+-## Manage configuration
++## Install
+ 
+-`ConfigManager` reads and writes named configuration files. TOML is the default format
+-for the Python API; choose `ini` or `yaml` explicitly when needed. The YAML dependency
+-is optional.
+-
+-```python
+-from pathlib import Path
+-from vaultconfig import ConfigManager
+-
+-manager = ConfigManager(config_dir=Path("./app-config"), format="toml")
+-manager.add_config(
+-    "database",
+-    {"host": "localhost", "port": 5432},
+-)
+-
+-entry = manager.get_config("database")
+-if entry is not None:
+-    print(entry.get("host"))
+-```
+-
+-`add_config` creates or updates a named entry. Pass `overwrite=True` when replacing a
+-file that exists on disk but is not already loaded. `get_config` returns `None` when the
+-named file does not exist. Read failures for an existing file are reported rather than
+-treated as a missing configuration.
+-
+-## Mark sensitive fields
+-
+-Values are not classified as sensitive by their names. A schema must mark fields
+-explicitly. Marked string values are obscured when saved and revealed through the
+-`ConfigEntry` API. This is reversible concealment, not encryption.
+-
+-```python
+-from pathlib import Path
+-from vaultconfig import ConfigManager, FieldDef, create_simple_schema
+-
+-schema = create_simple_schema({"password": FieldDef(str, sensitive=True)})
+-manager = ConfigManager(
+-    config_dir=Path("./app-config"),
+-    format="toml",
+-    schema=schema,
+-)
+-manager.add_config("database", {"password": "provided-at-runtime"})
+-
+-entry = manager.get_config("database")
+-if entry is not None:
+-    password = entry.get("password")
++```bash
++pip install vaultconfig
+ ```
+ 
+-For one-off CLI updates, `vaultconfig set --obscure` explicitly obscures the assigned
+-value. Do not treat either mechanism as protection from a person who can read the
+-configuration file and the package or key.
++## Manage a configuration
+ 
+-## Use the CLI
++Create a directory, add a named TOML configuration, and read a value:
+ 
+ ```bash
+ vaultconfig init --config-dir ./app-config --format toml
+ vaultconfig set --config-dir ./app-config --create database host=localhost port=5432
+ vaultconfig get --config-dir ./app-config database host
+-vaultconfig show --config-dir ./app-config database
+ ```
+ 
+-`vaultconfig init` creates the directory and reports the format used for that
+-invocation. It does not persist a format setting or enable encryption. Use
+-`create --encrypted` or the `encrypt` commands for configuration-file encryption. See
+-{doc}`cli` for command signatures and option differences.
+-
+-## Store application secrets separately
++The same operation through Python uses `ConfigManager`:
++
++```{doctest}
++>>> from tempfile import TemporaryDirectory
++>>> from vaultconfig import ConfigManager
++>>> with TemporaryDirectory() as directory:
++...     manager = ConfigManager(directory, format="toml")
++...     manager.add_config("database", {"host": "localhost", "port": 5432})
++...     entry = manager.get_config("database")
++...     print(entry.get("host"))
++localhost
++```
+ 
+-For new application secrets, use `FileVault` or, where an accepted native keyring is
+-configured, `KeyringVault`. A file vault must be initialized once and then explicitly
+-unlocked:
++Continue to {doc}`configuration` for schemas, obscuring, import/export, nested values, and environment or process use. For whole-configuration encryption, see {doc}`encryption`.
+ 
+-```python
+-from getpass import getpass
+-from pathlib import Path
+-from vaultconfig.secrets import FileVault
++## Store a secret
+ 
+-vault = FileVault(Path.home() / ".local/share/example/credentials.vault")
+-# Run only for a new vault. Existing vault files are not overwritten.
+-vault.initialize(getpass("Choose a vault passphrase: "))
++Initialize a file vault once, then create a named secret:
+ 
+-with vault.open(getpass("Unlock the vault: ")) as store:
+-    store.set_secret("mail:alice@example.net", "application password")
++```bash
++vaultconfig secret init --vault-file ./secrets.vault
++vaultconfig secret create --vault-file ./secrets.vault service/token
+ ```
+ 
+-The application obtains and supplies the passphrase. VaultConfig does not prompt or read
+-password environment variables implicitly for `FileVault`. See {doc}`secrets` for
+-recovery, permissions, keyring behavior, and limits.
++The CLI prompts for the vault passphrase and secret value without echoing them. Do not put either value in the command. Initialization refuses to overwrite an existing vault. For Python applications, `FileVault` receives its passphrase from the caller and does not prompt implicitly.
++
++Continue to {doc}`secrets` to choose FileVault or KeyringVault, manage profiles, inspect a vault, change a passphrase, and plan for backup or recovery. Operators who need a local agent or process secret delivery can read {doc}`agent`.
++
++## Next steps
++
++- {doc}`configuration` for configuration formats and schemas
++- {doc}`encryption` for complete configuration files
++- {doc}`secrets` for individual credentials and tokens
++- {doc}`cli` for exact command options
+diff --git a/docs/secrets.md b/docs/secrets.md
+index bc715ba..fc70c7e 100644
+--- a/docs/secrets.md
++++ b/docs/secrets.md
+@@ -1,52 +1,19 @@
+-# Secret storage API
++# Secret storage
+ 
+-`vaultconfig.secrets` stores opaque string secrets separately from application
+-configuration. It provides a passphrase-encrypted file vault and an optional
+-operating-system keyring backend. It does not replace `ConfigManager`, V1
+-configuration-file encryption, or password obscuring.
++Use secret storage for individual credentials, tokens, and other values that should not live in ordinary application configuration. `FileVault` stores named strings in an encrypted file. `KeyringVault` delegates storage to an accepted operating-system keyring. For whole-configuration protection, see {doc}`encryption`.
+ 
+-## Installation
++## Choose a backend
+ 
+-`FileVault` is included in the core installation. Install the optional keyring
+-integration to use `KeyringVault`:
++| Backend | Best for | Dependency | Main boundary |
++|---|---|---|---|
++| `FileVault` | A portable encrypted vault file controlled by the application | Included in the core package | The passphrase and decrypted values are available to the process while in use. |
++| `KeyringVault` | Applications that can use the current user's native OS keyring | `vaultconfig[keyring]` and a supported, available OS keyring | Protection and unlock behavior depend on the OS service and user session. |
+ 
+-```bash
+-pip install 'vaultconfig[keyring]'
+-```
++The secret CLI and vault profiles currently manage FileVault files. `KeyringVault` is a Python API; it is not a CLI profile backend. VaultConfig rejects plaintext and composite keyring backends and does not fall back to plaintext storage.
+ 
+-The OS keyring must also be configured and available to the current user session. A
+-headless or locked session may make it unavailable.
++## Use FileVault
+ 
+-## Shared interface
+-
+-Both backends implement the `SecretStore` protocol:
+-
+-```python
+-from typing import Protocol
+-
+-
+-class SecretStore(Protocol):
+-    def get_secret(self, name: str) -> str | None: ...
+-    def set_secret(self, name: str, value: str) -> None: ...
+-    def delete_secret(self, name: str) -> bool: ...
+-```
+-
+-Names must be non-empty strings of at most 1024 characters. Values must be strings. A
+-missing secret returns `None`; deleting a missing secret returns `False`. Backend
+-failures raise `SecretStoreUnavailableError` rather than being treated as missing data.
+-Secret values are not included in backend error messages.
+-
+-`FileVault.open()` also returns the optional `CreateOnlySecretStore` protocol, which
+-adds `create_secret(name, value)` without making it a required member of `SecretStore`.
+-FileVault checks for an existing name while holding the vault lock, raises
+-`SecretExistsError` instead of replacing it, and retains stale-revision conflict
+-protection. `KeyringVault` does not provide atomic create-only semantics.
+-
+-## Passphrase-encrypted file vault
+-
+-Create a vault once, then explicitly unlock it for each operation. The application
+-supplies the passphrase; this API does not read environment variables or prompt
+-implicitly.
++Initialize a vault once, then explicitly open it with the passphrase. The Python API does not prompt or read an environment variable for you.
+ 
+ ```python
+ from getpass import getpass
+@@ -54,148 +21,57 @@ from pathlib import Path
+ from vaultconfig.secrets import FileVault
+ 
+ vault = FileVault(Path.home() / ".local/share/example/credentials.vault")
+-
+-# Run only when creating a new vault. Existing files are not overwritten.
+ vault.initialize(getpass("Choose a vault passphrase: "))
+ 
+ with vault.open(getpass("Unlock the vault: ")) as store:
+-    store.set_secret("mail:alice@example.net", "application password")
+-    password = store.get_secret("mail:alice@example.net")
++    store.create_secret("service/token", getpass("Secret value: "))
++    token = store.get_secret("service/token")
+ ```
+ 
+-Each successful `set_secret` or `delete_secret` is committed immediately using an atomic
+-replacement. A stale concurrent session cannot silently overwrite a newer update.
+-Leaving the context closes the logical session and clears its mutable in-memory mapping.
+-Python cannot guarantee that immutable strings or prior copies are erased from memory.
++Run `initialize` only when creating a vault. It refuses to overwrite an existing file. `FileVault.open` returns a context-managed store. Changes are committed immediately. Leaving the context closes the logical session and clears its mutable mapping, but Python cannot guarantee that immutable strings or earlier copies are erased.
+ 
+-`FileVault` requires a passphrase, not a short PIN. New passphrases use a configurable
+-minimum-length policy, defaulting to 12 characters. Applications may choose another
+-minimum when constructing `FileVault`:
++`create_secret` adds a new name and raises `SecretExistsError` if the name already exists. `set_secret` creates or replaces a value. `get_secret` returns a string or `None` when the name is missing. `delete_secret` returns `False` when the name did not exist. FileVault also supports listing names and safe metadata inspection.
+ 
+-```python
+-vault = FileVault("/path/to/credentials.vault", min_passphrase_length=10)
+-```
++New vault passphrases must be at least 12 characters by default. Applications can set another positive minimum when constructing `FileVault`; it applies to initialization and passphrase changes, not to unlocking an existing vault. The hard limit is 4096 UTF-8 bytes. Passphrases are used as supplied, without Unicode normalization. A lost passphrase cannot be reset.
+ 
+-The setting is a minimum character count; punctuation and digits do not reduce it. It
+-applies only to vault initialization and new passphrases during a passphrase change. It
+-does not stop an existing vault from opening with its original passphrase when that is
+-shorter than the current minimum. A lower minimum is an application-level security
+-tradeoff. Argon2id slows offline guessing but does not make a low-entropy passphrase
+-equivalent to a longer one. The independent hard limit remains 4096 UTF-8 bytes.
+-
+-Short numeric PINs are not suitable for a copied vault file. Use a strong master
+-passphrase or an OS/hardware-backed key store when a short local unlock code is
+-required. Passphrases are used exactly as supplied, without Unicode normalization.
+-Too-short or oversized passphrases raise `VaultPassphrasePolicyError`, a `VaultError`
+-subclass with a stable `reason` (`too-short` or `too-large`) and the applicable
+-`minimum_length` or `maximum_bytes` attribute. The submitted passphrase is never
+-included in the error. A lost passphrase cannot be reset or recovered. Changing it
+-requires the old passphrase:
++## Use the secret CLI
+ 
+-```python
+-vault.change_passphrase(old_passphrase, new_passphrase)
+-```
++The CLI prompts without echoing the passphrase and, by default, the secret value. Secret values are not accepted as positional or option arguments. For non-interactive use, `--stdin` or `--fd` reads the value through an explicit input channel.
+ 
+-Keep a protected backup of the encrypted vault and store its passphrase separately.
+-
+-### Safe metadata inspection
+-
+-`vault.inspect()` performs the normal bounded file read, path/permission checks, and V2
+-metadata validation without decrypting the ciphertext. It returns the format, entry
+-count, KDF name, operations limit, and memory limit. It does not expose secret names or
+-values.
+-
+-```python
+-info = vault.inspect()
+-print(info.format, info.entry_count, info.kdf_name)
++```bash
++vaultconfig secret init --vault-file ./secrets.vault
++vaultconfig secret create --vault-file ./secrets.vault service/token
++vaultconfig secret set --vault-file ./secrets.vault service/token
++vaultconfig secret get --vault-file ./secrets.vault service/token
++vaultconfig secret list --vault-file ./secrets.vault
++vaultconfig secret inspect --vault-file ./secrets.vault
++vaultconfig secret passwd --vault-file ./secrets.vault
+ ```
+ 
+-### File protections and limits
++`create` refuses to replace an existing entry; `set` replaces it. `get` reports whether a value exists without printing the value. Add `--stdout` only when intentionally disclosing it to a receiving program or pipeline. `list` prints names. `inspect` reports validated format and KDF metadata without unlocking or listing names. `passwd` prompts for the current and new passphrases.
+ 
+-On POSIX, VaultConfig creates the containing directory with mode `0700` and vault and
+-lock files with mode `0600`. Existing directories and files are checked for ownership
+-and permissions. Recognized symlinks and unsafe paths are rejected. On Windows, this
+-backend does not audit or change access-control lists; use a directory protected by the
+-current user's Windows permissions.
++## Use KeyringVault
+ 
+-The V2 format uses Argon2id and NaCl SecretBox (XSalsa20-Poly1305). VaultConfig pins the
+-new-vault defaults to 2 operations and 64 MiB of memory. Existing V2 vaults are
+-decrypted with their stored KDF parameters. The parser rejects KDF settings outside 2 to
+-10 operations and 19 to 256 MiB before running the KDF. Envelopes are limited to 16 MiB,
+-plaintext to approximately 12 MiB, and a vault to 4096 entries. Public metadata reveals
+-the format, KDF settings, salt, and entry count; secret names and values are encrypted.
++Install the optional integration and construct a backend with a service name:
+ 
+-## OS keyring
+-
+-`KeyringVault` groups entries under a service name and isolates them by both service and
+-secret name:
++```bash
++pip install 'vaultconfig[keyring]'
++```
+ 
+ ```python
++from getpass import getpass
+ from vaultconfig.secrets import KeyringVault
+ 
+-store = KeyringVault(service="example:mail.example.net")
+-store.set_secret("alice@example.net", "application password")
+-password = store.get_secret("alice@example.net")
+-backend = store.backend_info()
+-availability = store.probe()
++store = KeyringVault(service="example:mail")
++store.set_secret("alice@example.net", getpass("Secret value: "))
++token = store.get_secret("alice@example.net")
+ ```
+ 
+-The backend must be a supported native keyring backend with positive priority: Secret
+-Service, KWallet, macOS Keychain, or Windows Vault. `keyrings.alt`, plaintext file
+-backends, and composite fallback backends are rejected. There is no plaintext fallback.
+-`backend_info()` returns backend type and name metadata, not secret contents.
+-
+-`probe()` returns immutable `SecretBackendInfo` data without looking up a secret. A
+-successful probe reports the accepted native backend family. An unavailable probe
+-reports one stable reason code: `not-installed`, `no-backend`, `backend-rejected`,
+-`backend-locked`, or `backend-error`. It includes no secret values or raw backend
+-exception strings. There is no fallback to file or plaintext storage. `delete_secret()`
+-calls the backend delete operation directly, returns `False` for a missing entry, and
+-does not retrieve the secret first. Keyring unlock behavior and process access controls
+-vary by operating system. A keyring does not necessarily prompt for each read or use
+-hardware-bound storage.
+-
+-## Errors, threat boundaries, and recovery
+-
+-Neither backend protects a secret from malware or a user process that can read it while
+-the application is running. Keyring protection depends on the selected OS service and
+-account session. A file vault protects data at rest, but its passphrase and decrypted
+-values exist in application memory while in use.
+-
+-File-vault format, unlock, permission, and concurrent-update failures use the public
+-`VaultError` subclasses. Keyring availability or operation failures raise
+-`SecretStoreUnavailableError`. There is no VaultConfig recovery path for a lost
+-file-vault passphrase or lost OS keyring data. Keep backups and passphrases under
+-separate controls.
+-
+-## V1 configuration encryption and V2 secret vaults
+-
+-These are separate formats and APIs:
+-
+-- **V1 configuration encryption** uses the `VAULTCONFIG_ENCRYPT_V1:` header and protects
+-  an entire configuration byte stream. `vaultconfig.crypt.encrypt` and
+-  `vaultconfig.crypt.decrypt` use PBKDF2-HMAC-SHA256 and NaCl SecretBox. Existing V1
+-  files remain readable; this API does not rewrite them.
+-- **V2 secret vaults** use the `vaultconfig-secret-v2` envelope and `FileVault`. They
+-  store named opaque secrets using Argon2id and SecretBox. `KeyringVault` stores entries
+-  through the selected OS keyring and does not use the V2 file envelope.
+-
+-A V1 encrypted configuration is not automatically a V2 secret vault. There is no
+-automatic migration or bulk import. To move a value, decrypt the V1 configuration using
+-the existing API, select the intended secret explicitly, create and verify a separate V2
+-vault, and retain a protected backup of the V1 file. Password obscuring through
+-`vaultconfig.obscure` is not encryption and is not a secret-storage backend.
+-
+-## CLI vault profiles and secret management
+-
+-The CLI keeps vault selection metadata separate from the encrypted V2 file. A profile
+-contains a name, backend, path, and optional agent setting. It never contains a
+-passphrase or secret value. For example, create a vault at an explicit path, then add a
+-profile to `~/.config/vaultconfig/vaults.toml`:
++Accepted backend families are Secret Service, KWallet, macOS Keychain, and Windows Vault. The selected backend must be available with positive priority. Plaintext file and composite fallback backends are rejected. `probe()` returns availability metadata without reading a secret. A keyring may not prompt for each access or use hardware-backed storage; behavior varies by operating system and session.
+ 
+-```bash
+-vaultconfig secret init --vault-file /volume1/private/vaultconfig/backup.vault
+-```
++## Vault profiles
++
++A profile lets the CLI select a FileVault without repeating its path. Profiles contain metadata only, never passphrases or secret values. The default profile file is `~/.config/vaultconfig/vaults.toml`; `VAULTCONFIG_DIR`, `XDG_CONFIG_HOME`, or `--config-dir` can select another configuration directory.
+ 
+ ```toml
+ [backup]
+@@ -204,77 +80,16 @@ path = "/volume1/private/vaultconfig/backup.vault"
+ agent = true
+ ```
+ 
+-Create and update entries without passing their values as command-line arguments:
++Relative paths are resolved from the profile file's directory. An explicit `--vault-file PATH` takes precedence over a named `--vault NAME` profile. Set `agent = true` only for profiles the local agent should serve. See {doc}`agent` for the operational workflow.
+ 
+-```bash
+-vaultconfig secret create --vault backup github/personal
+-vaultconfig secret set --vault backup github/personal
+-printf '%s' "$VALUE" | vaultconfig secret set --vault backup github/personal --stdin
+-vaultconfig secret set --vault backup github/personal --fd 3 3<secret-source
+-```
++## Backup, errors, and limits
+ 
+-Without `--stdin` or `--fd`, the CLI prompts for the value without echoing it. `create`
+-refuses to replace an existing entry; `set` replaces it. `secret get NAME` reports
+-whether a value exists without printing it. discloses the value to stdout. `list` prints
+-names, `inspect` prints non-secret vault metadata, and `passwd` changes the passphrase
+-by prompting for the current and new passphrases. A lost FileVault passphrase cannot be
+-reset or recovered.
++Keep a protected backup of the encrypted vault and store its passphrase separately. Test that a backup can be restored and opened. VaultConfig cannot recover a lost FileVault passphrase or lost OS keyring data.
+ 
+-## Local agent lifecycle
++Secret names must be non-empty strings of at most 1024 characters, and values must be strings. A FileVault is limited to 4096 entries and an encrypted envelope of 16 MiB, with plaintext limited to approximately 12 MiB. File-vault format, permission, conflict, and unlock errors use `VaultError` subclasses. A missing value is distinct from a backend failure: unavailable keyring operations raise `SecretStoreUnavailableError`.
+ 
+-The optional POSIX agent starts locked and keeps no passphrase. Start it, unlock a named
+-profile interactively, and lock it when work is complete:
++On POSIX, FileVault requires a user-owned private directory and owner-only vault and lock files. It rejects unsafe paths and permissions. Its Windows backend does not audit or change access-control lists, so use a directory protected by the current user's Windows permissions. Two unlocked sessions cannot silently overwrite one another; a stale session receives `VaultConflictError` after another session commits an update.
+ 
+-```bash
+-vaultconfig agent start --background
+-vaultconfig agent unlock backup --ttl 8h
+-vaultconfig agent status
+-vaultconfig agent lock
+-vaultconfig agent stop
+-```
+-
+-The default TTL is `0`, which means no automatic expiry. The agent has a private
+-same-user Unix socket, no TCP or HTTP listener, and performs no automatic unlock.
+-`--agent-required` makes `secret get` and `secret run` fail immediately when the agent
+-is unavailable or locked. They do not prompt or fall back to a direct FileVault read.
+-Agent authorization is by OS user, not by process or secret. Use a dedicated OS account
+-when credentials must be isolated from unrelated workloads. See {doc}`agent` for service
+-and Synology deployment guidance.
+-
+-## Inject secrets into a child process
+-
+-`secret run` resolves every requested secret before creating the child. It inherits the
+-current environment and changes only the requested variables. It does not use a shell,
+-accepts no secret argv substitution, and propagates the child's exit status. Choose an
+-injection channel that the target program supports:
+-
+-```bash
+-vaultconfig secret run --vault backup --agent-required \
+-    --env GH_TOKEN=github/personal -- github-backup
+-vaultconfig secret run --vault backup --agent-required \
+-    --stdin imap/password -- mbsync -a
+-vaultconfig secret run --vault backup --agent-required \
+-    --fd 3=signing/key -- signer
+-```
+-
+-Environment variables are visible to the child and may be exposed by process inspection,
+-descendants, or diagnostic tools. Stdout retrieval is also a deliberate disclosure
+-boundary. File-descriptor injection uses an anonymous memory-backed file on platforms
+-that support it. Only one secret can own stdin in a `secret run` invocation.
+-
+-Some programs require a filesystem path. `--runtime-file NAME=secret` creates an
+-exclusive random file with mode `0600` in the verified private runtime directory, sets
+-`NAME` to its path, and unlinks it after child termination. For example:
+-
+-```bash
+-vaultconfig secret run --vault backup --agent-required \
+-    --runtime-file TOKEN_FILE=chatgpt/session \
+-    --require-volatile-runtime -- exporter
+-```
++## Use the local agent
+ 
+-`--require-volatile-runtime` succeeds only on Linux when `/proc/self/mountinfo` verifies
+-the runtime directory is on `tmpfs` or `ramfs`. It fails closed when verification is
+-unavailable. Runtime-file cleanup is best effort. Unlinking is not secure deletion.
+-Without `--require-volatile-runtime`, the file may have been stored on persistent media.
+-VaultConfig also cannot guarantee secure memory erasure. Secret values exist in process
+-memory and are delivered to the child, which may retain, log, or transmit them.
++The optional POSIX agent keeps a FileVault session unlocked after a manual operator unlock. It starts locked and does not store a passphrase. Read {doc}`agent` for lifecycle and child-process delivery, and {doc}`security` for trust boundaries, runtime-file limits, and memory-erasure limitations.
+diff --git a/docs/security.md b/docs/security.md
+index 864f3bb..0789d4a 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -1,132 +1,72 @@
+ # Security model
+ 
+-VaultConfig has separate mechanisms for reversible password obscuring, V1
+-configuration-file encryption, and V2 secret storage. They have different formats, APIs,
+-and threat boundaries.
+-
+-## Password obscuring is not encryption
+-
+-`vaultconfig.obscure` uses AES-CTR with a random IV and URL-safe Base64 encoding. The
+-default key is included in the package. Obscuring is intended only to make casual
+-viewing less immediate. It does not provide authenticated encryption and does not
+-protect a file from someone who can read the file and use VaultConfig.
+-
+-Schema-marked sensitive fields are obscured when saved, and the CLI can explicitly
+-obscure a value with `set --obscure`. Values are not automatically classified as
+-sensitive based on their names. A custom obscuring key changes which key is used, but
+-does not make the feature equivalent to secret storage. If the CLI is configured with an
+-invalid custom key or an unreadable key file, it fails rather than falling back to the
+-package key.
+-
+-## V1 configuration-file encryption
+-
+-The existing configuration encryption APIs and CLI use the `VAULTCONFIG_ENCRYPT_V1:`
+-format. They encrypt the configuration byte stream with NaCl SecretBox
+-(XSalsa20-Poly1305). The encryption key is derived with PBKDF2-HMAC-SHA256 using 600,000
+-iterations and a random 16-byte salt; each encryption uses a random 24-byte nonce.
+-SecretBox authenticates the ciphertext, so a wrong password or modified ciphertext does
+-not yield a valid plaintext configuration.
+-
+-When loading an encrypted configuration, an in-memory session password takes priority,
+-followed by `VAULTCONFIG_PASSWORD_<CONFIG_NAME>` and the manager-level password. The CLI
+-supplies `VAULTCONFIG_PASSWORD` as the manager-level password; a Python caller can pass
+-`password=` to `ConfigManager`. If no password is available, `crypt.get_password` checks
+-`VAULTCONFIG_PASSWORD`, then `VAULTCONFIG_PASSWORD_COMMAND`, then prompts when a
+-terminal is available. The command is parsed into arguments and launched without a
+-shell, with a 30-second timeout; it supplies the password on standard output. A
+-configured command that fails or times out raises an error instead of falling through to
+-a prompt. Commands that create or set a new encryption password use a hidden prompt
+-unless `--password` is supplied.
+-
+-`crypt.get_password(changing=True)` sets `VAULTCONFIG_PASSWORD_CHANGE=1` in the
+-password-command process environment. The current CLI's new-password prompts are handled
+-separately.
+-
+-`VAULTCONFIG_DIR` selects the default CLI configuration directory.
+-`VAULTCONFIG_CIPHER_KEY` and `VAULTCONFIG_CIPHER_KEY_FILE` configure the CLI's obscurer
+-key; when both are set, the key file is used. These variables affect obscuring, not V1
+-encryption or `FileVault`.
+-
+-## V2 file vault and OS keyring
+-
+-`FileVault` stores named string secrets in the V2 envelope, using Argon2id and NaCl
+-SecretBox. Secret names and values are encrypted, while format metadata, KDF parameters,
+-salt, and entry count remain visible. New passphrases use a configurable minimum-length
+-policy, defaulting to 12 characters; the policy applies to initialization and passphrase
+-changes, not to opening an existing vault. Vault files are size-limited and validate KDF
+-parameters before running the KDF. See {doc}`secrets` for the exact limits, file
+-permissions, locking, errors, and recovery behavior.
+-
+-`KeyringVault` delegates storage to an accepted native OS keyring backend. VaultConfig
+-rejects plaintext and composite fallback backends, but the operating system's keyring
+-policy and session behavior still determine the protection provided. Installing the
+-Python `keyring` extra does not create or unlock an OS keyring.
+-
+-Neither backend protects a value from malware or another process that can access it
+-while the application is using the secret. Decrypted values also exist in application
+-memory. Keep backups and credentials under separate controls; VaultConfig has no
+-recovery mechanism for a lost file-vault passphrase or lost keyring data.
+-
+-## Filesystem behavior and limits
+-
+-Configuration writes use a private temporary file and atomic replacement. On POSIX,
+-these temporary and resulting files are created with restrictive owner-only permissions.
+-Temporary-file cleanup is best effort. Overwriting and unlinking a file cannot guarantee
+-physical erasure on SSDs, copy-on-write filesystems, snapshots, or journaled storage, so
+-VaultConfig does not claim secure deletion.
+-
+-The file-vault backend additionally checks paths and permissions, uses a lock, and
+-detects stale concurrent updates. Its Windows backend does not audit or change
+-access-control lists; protect the containing directory with Windows permissions.
+-
+-## Keep formats separate
+-
+-V1 encrypted configuration files, V2 `FileVault` files, OS keyring entries, and obscured
+-strings are not interchangeable. There is no automatic migration from a configuration
+-file or an obscured value into a secret store. Select each value deliberately, write it
+-to the new store, verify it, and retain an appropriately protected backup before
+-removing the original.
+-
+-## Local agent and process-runner boundaries
+-
+-The optional local agent is a POSIX service using a private Unix-domain socket. It has
+-no TCP or HTTP listener. It starts locked after every start or reboot, stores no vault
+-passphrase, and requires a manual `agent unlock`. `agent lock` clears the agent's active
+-sessions and blocks future agent reads. It cannot revoke a secret that was already
+-delivered to a child process.
+-
+-The agent protocol limits requests to 64 KiB and responses to 16 MiB so valid larger
+-FileVault secret values can be returned without increasing the untrusted request limit.
+-Accepted sockets time out after 250 ms without I/O progress, preventing an idle partial
+-frame from blocking TTL expiry or other agent operations.
+-
+-The socket is restricted to the current user, with peer-credential checks where the
+-platform supports them. This is not a per-process or per-secret access-control system. A
+-compromised process running as the same OS user is generally inside the trust boundary
+-and may be able to use the socket or inspect memory subject to OS controls. Use a
+-dedicated operating-system account when backup credentials must be isolated from coding
+-tools or other workloads.
+-
+-`secret get` does not print a value unless `--stdout` is requested. Stdout can be
+-captured by a terminal, shell, pipeline, or caller. `secret run --env NAME=secret`
+-deliberately exposes the value in the child environment, where child and its descendants
+-can read or copy it. Environment inspection and crash reporting may also disclose it.
+-Prefer stdin or an inherited file descriptor when the target program supports them.
+-File-descriptor injection uses an anonymous memory-backed file where supported.
+-`secret run` resolves all requested values before starting the child, does not use a
+-shell, and never substitutes secrets into argv.
+-
+-`secret run --runtime-file NAME=secret` writes an opt-in temporary file under the
+-verified private runtime directory. The file is created exclusively with a random name,
+-mode `0600`, and no symlink following, then unlinked after the child terminates.
+-Unlinking does not securely erase data. Without `--require-volatile-runtime`, the
+-directory may be on persistent storage. That option accepts only a Linux runtime
+-directory whose containing mount is verified through `/proc/self/mountinfo` as `tmpfs`
+-or `ramfs`; it fails closed if the platform or mount cannot be verified.
+-
+-VaultConfig does not guarantee secure deletion or secure memory erasure. Secret values
+-and passphrases exist in process memory while in use, and Python cannot guarantee that
+-immutable strings or copies have been zeroized. A child process may retain, log, or
+-transmit values it receives. The V2 FileVault format is unchanged. Losing its passphrase
+-makes the vault unrecoverable; keep a protected encrypted backup and store its
+-passphrase separately.
++VaultConfig provides distinct mechanisms for configuration obscuring, configuration-file encryption, and secret storage. Choose by purpose. None protects a value from a process that is already authorized to read it while in use.
++
++## Compare the mechanisms
++
++| Mechanism | Protects | Does not protect against |
++|---|---|---|
++| Obscuring | Casual viewing of selected strings | Anyone who can access the file and the package or obscuring key. |
++| Configuration-file encryption | Complete configuration bytes at rest | A compromised process or user after decryption. |
++| FileVault | Named secret entries in an encrypted file at rest | A process or user that can access an unlocked vault. |
++| OS keyring | Storage delegated to an accepted native keyring | A compromised authorized session or the keyring's own policy limits. |
++| Local agent | Repeated same-user access after a manual unlock | Other processes inside the same-user trust boundary. |
++| `secret run` | Avoids putting a secret in child argv and selects an explicit delivery channel | A child process that retains, logs, or transmits a secret it receives. |
++
++## Threat model and non-goals
++
++VaultConfig is designed to reduce exposure of local configuration and secret files at rest, and to make secret delivery channels explicit. It is not a boundary against a compromised application, a process running as the same authorized OS user, an administrator or root user, or malware that can inspect process memory. It does not provide remote secret management, shared access control, secure deletion, guaranteed memory erasure, or recovery of lost passphrases.
++
++## Obscuring
++
++Obscuring is reversible concealment. It is not encryption and is not secret storage. The implementation uses AES-CTR with a random 16-byte IV and URL-safe Base64. The default obscuring key is part of the package, and the format does not authenticate the concealed value. Schema-marked strings and explicit CLI `--obscure` values are concealed for display, not protected from someone with access to the data and key. A custom key does not change this boundary.
++
++## Configuration-file encryption
++
++The V1 configuration-encryption format uses NaCl SecretBox (XSalsa20-Poly1305), which authenticates ciphertext. It derives its key with PBKDF2-HMAC-SHA256 using 600,000 iterations and a random 16-byte salt. Each encryption uses a random 24-byte nonce. A wrong password or modified ciphertext does not produce valid plaintext.
++
++Encryption protects the complete configuration byte stream while stored. After loading, the decrypted values are available to the application process. Password prompting, supported password sources, and the grouped CLI workflow are documented in {doc}`encryption`. A lost password cannot be recovered.
++
++## FileVault and OS keyring
++
++V2 FileVault uses Argon2id and NaCl SecretBox. New vaults default to 2 operations and 64 MiB of memory. The parser bounds stored KDF settings to 2 to 10 operations and 19 to 256 MiB before deriving a key. The envelope is limited to 16 MiB, plaintext to approximately 12 MiB, and the vault to 4096 entries. Secret names and values are encrypted. The format, KDF settings, salt, and entry count remain visible. Exact lifecycle, name limits, and passphrase policy are in {doc}`secrets`.
++
++A FileVault passphrase is checked against the configured minimum when a vault is initialized or its passphrase is changed. The default minimum is 12 characters. Opening an existing vault does not impose a new minimum on its existing passphrase. The independent hard limit is 4096 UTF-8 bytes. Argon2id slows offline guessing but does not make a short, low-entropy PIN equivalent to a strong passphrase.
++
++`KeyringVault` delegates to Secret Service, KWallet, macOS Keychain, or Windows Vault. VaultConfig rejects plaintext and composite fallback backends and does not silently store data elsewhere. Installing the Python `keyring` extra does not configure or unlock the OS service. Keyring access and recovery depend on the operating system, backend, and user session.
++
++Neither backend protects decrypted values from code that can access them during use. A lost FileVault passphrase and lost OS keyring data have no VaultConfig recovery path.
++
++## Filesystem behavior and concurrency
++
++On POSIX, configuration writes use private temporary files with mode `0600` and atomic replacement. FileVault additionally requires a user-owned private containing directory, and owner-only vault and lock files. It rejects unsafe paths and symlinks. Windows ACLs are not audited or changed by the FileVault backend; protect the vault directory with Windows permissions.
++
++FileVault locks modifications and compares the on-disk revision with the unlocked session before committing. A stale session raises `VaultConflictError` rather than silently overwriting a newer update. Manager operations that update multiple configuration files stage temporary files and use backups with best-effort rollback. They are not a single atomic directory transaction. Temporary cleanup, unlinking, and rollback cannot guarantee physical erasure on SSDs, snapshots, or copy-on-write filesystems.
++
++## Local agent trust boundary
++
++The optional agent is POSIX-only. It starts locked, stores unlocked FileVault sessions in memory after a manual passphrase entry, and uses a private Unix-domain socket with no TCP or HTTP listener. The runtime directory is owner-only and the socket is mode `0600`. The server verifies the peer user where the platform exposes peer credentials. Agent access is by OS user, not by process or secret. A compromised process running as that user is generally inside the trust boundary.
++
++The protocol limits request frames to 64 KiB and response frames to 16 MiB. Accepted socket connections have a 250 ms I/O timeout so a stalled partial frame cannot indefinitely block other work or TTL expiry. These limits are implementation bounds, not a substitute for OS-user isolation.
++
++## Secret delivery
++
++`secret get` reports presence without printing a value unless `--stdout` is requested. Stdout can be captured by a terminal, pipeline, or caller. `secret run` resolves requested values before starting the child, does not use a shell, and never substitutes secrets into argv.
++
++- Environment variables are readable by the child and may be copied by descendants, process inspection, or diagnostics.
++- Stdin is useful when the target reads a secret from standard input. One secret can be sent on stdin per run.
++- File-descriptor delivery uses an anonymous memory-backed file and is available only where POSIX `memfd_create` is supported.
++- Runtime files are created with a random name and mode `0600` under the verified private runtime directory. They are unlinked after child termination, but unlinking is not secure deletion.
++
++`--require-volatile-runtime` succeeds only on Linux when `/proc/self/mountinfo` verifies the runtime directory is on `tmpfs` or `ramfs`. It fails closed if the platform or mount cannot be verified. Even then, VaultConfig cannot promise that other layers do not retain data.
++
++## Memory, recovery, and platform limits
++
++Closing a FileVault session clears its mutable mapping. Python cannot guarantee erasure of immutable strings, passphrases, or previous copies. A child process may retain, log, or transmit values it receives. Keep a protected encrypted backup of a FileVault and store its passphrase separately. There is no password reset or recovery workflow.
++
++FileVault permission checks differ by platform. The local agent requires POSIX sockets and permissions. Volatile-runtime verification is Linux-only. Synology deployment behavior must be tested on the target DSM device. See {doc}`examples/synology-backup` for a deployment checklist.
++
++Next:
++- {doc}`configuration` for ordinary configuration and obscuring
++- {doc}`encryption` for the configuration-encryption workflow
++- {doc}`secrets` and {doc}`agent` for operational guides
+diff --git a/examples/README.md b/examples/README.md
+index 66b3f95..165f962 100644
+--- a/examples/README.md
++++ b/examples/README.md
+@@ -1,261 +1,33 @@
+-# VaultConfig Examples
++# Runnable examples
+ 
+-This directory contains comprehensive examples demonstrating various features of
+-`vaultconfig`.
++These scripts demonstrate the supported configuration formats. Shared concepts belong in the [configuration guide](../docs/configuration.md); this directory stays focused on runnable source and sample files.
+ 
+-## Available Examples
++## Run
+ 
+-### 📄 [INI Configuration Examples](ini_config/)
+-
+-Demonstrates INI format configuration with:
+-
+-- ✅ Valid and invalid configuration handling
+-- 🔐 Password obscuring for sensitive fields
+-- 🌐 **DEFAULT section** support (SSH-style config)
+-- 🏢 Multi-environment setup (dev/staging/prod)
+-- 🔑 Case-sensitive option names
+-- 🎯 Section names with dots (e.g., `forge.example`)
+-
+-**Key Features:**
+-
+-- DEFAULT section inheritance (like SSH config)
+-- Value overrides per section
+-- Practical SSH-style and multi-host examples
+-
+-```bash
+-cd ini_config
+-python example.py                    # Basic examples
+-python example_default_section.py   # DEFAULT section examples
+-```
+-
+-### 📦 [TOML Configuration Examples](toml_config/)
+-
+-Demonstrates TOML format configuration with:
+-
+-- ✅ Valid and invalid configuration handling
+-- 🔐 Password obscuring for sensitive fields
+-- 📊 **Type preservation** (integers, booleans, arrays)
+-- 📦 **Nested structures** (tables and sub-tables)
+-- 🌍 Multi-environment configuration
+-- 🎯 Complete application config patterns
+-
+-**Key Features:**
+-
+-- Automatic type handling (no string conversion needed)
+-- Rich nested table support
+-- Arrays and complex data structures
+-- Dot notation for nested value access
+-
+-```bash
+-cd toml_config
+-python example.py          # Basic examples
+-python example_advanced.py # Advanced patterns
+-```
+-
+-### 🌐 [YAML Configuration Examples](yaml_config/)
+-
+-Demonstrates YAML format configuration with:
+-
+-- ✅ Valid and invalid configuration handling
+-- 🔐 Password obscuring for sensitive fields
+-- 📊 **Type preservation** (integers, booleans, arrays, null)
+-- 📦 **Nested structures** (clean indentation-based)
+-- 🌍 Multi-environment configuration
+-- 🎯 Complete application config patterns
+-- 📝 **Multi-line strings** (literal and folded)
+-
+-**Key Features:**
+-
+-- Human-readable indentation-based syntax
+-- Full type support including null values
+-- Multiple array syntax options (block and flow)
+-- Multi-line string support
+-- Most readable format for complex configs
+-
+-```bash
+-cd yaml_config
+-python example.py          # Basic examples
+-python example_advanced.py # Advanced patterns
+-```
+-
+-## Format Comparison
+-
+-| Feature                | INI                 | TOML                       | YAML                    |
+-| ---------------------- | ------------------- | -------------------------- | ----------------------- |
+-| **Type preservation**  | ❌ All strings      | ✅ Auto (int, bool, float) | ✅ Auto + null          |
+-| **Nested structures**  | ⚠️ Sections only    | ✅ Tables & sub-tables     | ✅ Indentation          |
+-| **Arrays/Lists**       | ❌ Not supported    | ✅ Full support            | ✅ Full support         |
+-| **Null values**        | ❌ Not supported    | ❌ Not supported           | ✅ `null`               |
+-| **Multi-line strings** | ❌ Not supported    | ✅ `"""` delimiters        | ✅ `\|` and `>`         |
+-| **DEFAULT section**    | ✅ With inheritance | ❌ Not supported           | ❌ Not supported        |
+-| **Comments**           | ✅ `;` or `#`       | ✅ `#` only                | ✅ `#` only             |
+-| **Case sensitivity**   | ⚠️ Optional         | ✅ Always                  | ✅ Always               |
+-| **Readability**        | ⭐⭐⭐              | ⭐⭐⭐⭐                   | ⭐⭐⭐⭐⭐              |
+-| **Complexity**         | ⭐ (Simple)         | ⭐⭐ (Medium)              | ⭐⭐⭐ (Can be complex) |
+-| **Best for**           | SSH/systemd config  | App configuration          | Complex hierarchies     |
+-
+-## Quick Start
+-
+-### INI Example (SSH-Style)
+-
+-```ini
+-[DEFAULT]
+-ServerAliveInterval = 45
+-Compression = yes
+-
+-[forge.example]
+-User = hg
+-# Inherits ServerAliveInterval and Compression from DEFAULT
+-```
+-
+-```python
+-from vaultconfig import ConfigManager
+-from pathlib import Path
+-
+-manager = ConfigManager(config_dir=Path("./config"), format="ini")
+-config = manager.get_config("hosts")
+-forge = config.get_all()["forge.example"]
+-# forge has User='hg', ServerAliveInterval='45', Compression='yes'
+-```
+-
+-### TOML Example (Application Config)
+-
+-```toml
+-[database]
+-host = "localhost"
+-port = 5432
+-ssl_enabled = true
+-
+-[database.pool]
+-max_connections = 20
+-timeout = 30
+-```
+-
+-```python
+-from vaultconfig import ConfigManager
+-from pathlib import Path
+-
+-manager = ConfigManager(config_dir=Path("./config"), format="toml")
+-config = manager.get_config("app")
+-
+-# Access with dot notation
+-host = config.get("database.host")  # "localhost"
+-max_conn = config.get("database.pool.max_connections")  # 20 (integer preserved!)
+-```
+-
+-### YAML Example (Clean Hierarchy)
+-
+-```yaml
+-database:
+-  host: localhost
+-  port: 5432
+-  ssl_enabled: true
+-  pool:
+-    max_connections: 20
+-    timeout: 30
+-```
+-
+-```python
+-from vaultconfig import ConfigManager
+-from pathlib import Path
+-
+-manager = ConfigManager(config_dir=Path("./config"), format="yaml")
+-config = manager.get_config("app")
+-
+-# Access with dot notation (same as TOML!)
+-host = config.get("database.host")  # "localhost"
+-max_conn = config.get("database.pool.max_connections")  # 20 (integer preserved!)
+-```
+-
+-## Common Features (Both Formats)
+-
+-All examples demonstrate:
+-
+-- ✅ **Schema validation** with Pydantic
+-- 🔐 **Password obscuring** (not encryption!)
+-- ❌ **Error handling** and validation
+-- 📝 **Nested value access** with dot notation
+-- 🔒 **Optional encryption** support
+-
+-## Requirements
+-
+-### Basic (INI and TOML)
+-
+-```bash
+-pip install vaultconfig pydantic cryptography
+-```
+-
+-### With YAML Support
++From the repository root, install the package with YAML support and run the examples:
+ 
+ ```bash
+-pip install vaultconfig[yaml]
+-# or
+-pip install vaultconfig pydantic cryptography PyYAML
+-```
+-
+-## Security Notes
+-
+-### Password Obscuring (Used in Examples)
+-
+-- ⚠️ **NOT real encryption**
+-- Prevents casual viewing ("shoulder surfing")
+-- Anyone with vaultconfig can reveal passwords
+-- Good for development environments
+-
+-### Real Encryption (Production)
+-
+-```python
+-# Use encryption for production
+-manager = ConfigManager(
+-    config_dir="./config",
+-    format="toml",
+-    password="your-secure-password",  # Real encryption
+-)
+-```
+-
+-## When to Use Each Format
+-
+-### Use INI When:
+-
+-- You need DEFAULT section inheritance
+-- Working with SSH/systemd-style configs
+-- Want simple flat key-value configuration
+-- All values can be strings
+-- Need compatibility with legacy systems
+-
+-### Use TOML When:
+-
+-- You need type preservation (integers, booleans)
+-- Working with complex nested structures
+-- Need arrays or lists
+-- Building modern application configuration
+-- Want clear, explicit table definitions
+-
+-### Use YAML When:
+-
+-- You need the most readable format
+-- Working with deeply nested hierarchies
+-- Need null value support
+-- Want multi-line string support
+-- Configuration is complex but must be human-editable
+-- Need maximum flexibility in data structures
+-
+-## Learn More
+-
+-- [VaultConfig Documentation](../docs/)
+-- [API Reference](../docs/api.md)
+-- [Security Guide](../docs/security.md)
+-- [GitHub Repository](https://github.com/holgern/vaultconfig)
+-
+-## Contributing Examples
+-
+-Have a useful example? Contributions are welcome!
+-
+-1. Create a new directory with your example
+-2. Include a README.md with clear documentation
+-3. Add example config files and Python scripts
+-4. Submit a pull request
+-
+-## License
+-
+-All examples are part of the VaultConfig project and follow the same license.
++python -m pip install -e '.[yaml]'
++python examples/ini_config/example.py
++python examples/ini_config/example_default_section.py
++python examples/toml_config/example.py
++python examples/toml_config/example_advanced.py
++python examples/yaml_config/example.py
++python examples/yaml_config/example_advanced.py
++python examples/custom_cipher_key_example.py
++```
++
++## Examples
++
++| Directory | Demonstrates |
++|---|---|
++| [`ini_config`](ini_config/README.md) | INI sections, `DEFAULT` inheritance, and option-name case preservation |
++| [`toml_config`](toml_config/README.md) | Nested tables, typed values, and application configuration |
++| [`yaml_config`](yaml_config/README.md) | Nested YAML, typed values, arrays, and multi-line strings |
++| [`custom_cipher_key_example.py`](custom_cipher_key_example.py) | Custom obscurer keys. Obscuring remains reversible concealment, not encryption. |
++
++## Read next
++
++- [Configuration guide](../docs/configuration.md)
++- [Python API reference](../docs/api.md)
++- [Documentation examples index](../docs/examples.md)
+diff --git a/examples/ini_config/README.md b/examples/ini_config/README.md
+index 15a69a4..79c1d7b 100644
+--- a/examples/ini_config/README.md
++++ b/examples/ini_config/README.md
+@@ -1,281 +1,30 @@
+-# INI Configuration Examples
++# INI examples
+ 
+-This directory contains complete examples demonstrating the use of `vaultconfig` with
+-INI format configuration files.
++These files demonstrate INI sections and `DEFAULT` inheritance. Shared format, schema, and obscuring behavior is covered in the [configuration guide](../../docs/configuration.md).
+ 
+-## Overview
++## Run
+ 
+-The examples show:
+-
+-1. ✅ **Valid Configuration** - Loading and reading a properly formatted INI config
+-2. ❌ **Invalid Configuration** - Handling validation errors when config doesn't meet
+-   schema requirements
+-3. 🔐 **Obscured Passwords** - Using password obscuring for sensitive fields
+-4. 🌐 **DEFAULT Section** - SSH-style configuration with inherited values
+-5. 🏢 **Multi-Environment** - Managing dev/staging/prod configurations
+-
+-## Files
+-
+-### Configuration Files
+-
+-- **valid_database.ini** - A valid configuration that passes schema validation
+-- **invalid_database.ini** - A configuration with validation errors (invalid port,
+-  missing password)
+-- **obscured_database.ini** - A configuration with an obscured password field
+-- **hosts_config.ini** - SSH-style configuration demonstrating DEFAULT section
+-  inheritance
+-- **environments.ini** - Multi-environment configuration (auto-generated)
+-
+-### Example Scripts
+-
+-- **example.py** - Main demonstration script showing validation and password obscuring
+-- **example_default_section.py** - Enhanced examples showing DEFAULT section usage
+-  patterns
+-
+-## Requirements
++From the repository root:
+ 
+ ```bash
+-pip install vaultconfig pydantic cryptography
+-```
+-
+-## Running the Examples
+-
+-### Basic Example (Validation & Obscuring)
+-
+-```bash
+-cd examples/ini_config
+-python example.py
+-```
+-
+-This demonstrates:
+-
+-- Loading valid configurations
+-- Catching validation errors
+-- Working with obscured passwords
+-
+-### DEFAULT Section Example (SSH-Style Config)
+-
+-```bash
+-python example_default_section.py
+-```
+-
+-This demonstrates:
+-
+-- SSH-style configuration with DEFAULT section
+-- Value inheritance and overriding
+-- Multi-environment setup
+-- Practical usage patterns
+-
+-## Example Output
+-
+-### Example 1: Valid Configuration
+-
+-```
+-✓ Successfully loaded 'valid_database' configuration
+-
+-Configuration values:
+-  Host:         localhost
+-  Port:         5432
+-  Username:     admin
+-  Database:     myapp_db
+-  SSL Enabled:  True
+-  Password:     mysecretpassword123
+-```
+-
+-### Example 2: Invalid Configuration
+-
+-```
+-✓ Validation correctly detected errors:
+-  - Field 'port': Input should be less than or equal to 65535
+-  - Field 'password': Field required
++python -m pip install -e .
++python examples/ini_config/example.py
++python examples/ini_config/example_default_section.py
+ ```
+ 
+-The invalid configuration demonstrates:
+-
+-- Port number out of range (99999 > 65535)
+-- Missing required field (password)
+-
+-### Example 3: Obscured Password
+-
+-```
+-✓ Successfully loaded 'obscured_database' configuration
+-
+-Raw configuration (password obscured in INI file):
+-  host: db.example.com
+-  port: 5432
+-  username: dbuser
+-  password: k4BtDIYeAKEGkqmPPoIJFxqlcF8SmCLFfOrAXwi6_RsW79U1QtrJph8 (obscured)
+-  database: production_db
+-  ssl_enabled: true
+-
+-Revealed password: super_secret_password_456
+-
+-Obscuring a new password:
+-  Original:  new_secret_password_123
+-  Obscured:  z9PhfuSp230mINyqPJd0MSOGuP_1wuNK26_Pu7-KahKTMF77Vo4r
+-  Revealed:  new_secret_password_123
+-  Match:     True
+-```
+-
+-### Example 4: DEFAULT Section (SSH-Style)
+-
+-```
+-[forge.example]
+-  Specific settings:
+-    User = hg
+-  Inherited from DEFAULT:
+-    ServerAliveInterval = 45
+-    Compression = yes
+-    ForwardX11 = yes
+-
+-[topsecret.server.example]
+-  Specific settings:
+-    Port = 50022
+-  Overridden settings:
+-    ForwardX11 = no (was: yes)
+-  Inherited from DEFAULT:
+-    ServerAliveInterval = 45
+-    Compression = yes
+-```
+-
+-### Example 5: Multi-Environment Configuration
+-
+-```
+-[DEVELOPMENT]
+-  Endpoint: https://localhost:8080
+-  Timeout: 30s
+-  Log Level: DEBUG
+-
+-[STAGING]
+-  Endpoint: https://staging.example.com:443
+-  Timeout: 30s
+-  Log Level: INFO
+-
+-[PRODUCTION]
+-  Endpoint: https://prod.example.com:443
+-  Timeout: 60s (overrides DEFAULT)
+-  Retry Count: 5 (overrides DEFAULT)
+-  Log Level: INFO
+-```
+-
+-## Schema Definition
+-
+-The examples use a Pydantic schema for validation:
+-
+-```python
+-class DatabaseConfig(BaseModel):
+-    """Database configuration schema."""
+-
+-    host: str = Field(description="Database host")
+-    port: int = Field(ge=1, le=65535, description="Database port (1-65535)")
+-    username: str = Field(description="Database username")
+-    password: str = Field(json_schema_extra={"sensitive": True})
+-    database: str = Field(description="Database name")
+-    ssl_enabled: bool = Field(default=False, description="Enable SSL")
+-```
+-
+-The schema enforces:
+-
+-- **Type validation** - All fields must be correct types
+-- **Range validation** - Port must be between 1-65535
+-- **Required fields** - All fields except `ssl_enabled` are required
+-- **Sensitive fields** - `password` is marked as sensitive for obscuring
+-
+-## Password Obscuring vs Encryption
+-
+-⚠️ **Important Security Note**
+-
+-The examples demonstrate **password obscuring**, which is **NOT encryption**:
+-
+-- **Obscuring** prevents casual viewing of passwords in config files
+-- Anyone with access to `vaultconfig` can reveal obscured passwords
+-- The encryption key is hardcoded in the library
+-- Use for development environments or preventing "shoulder surfing"
+-
+-For **real security**, use the encryption features:
+-
+-```python
+-manager = ConfigManager(
+-    config_dir="configs",
+-    format="ini",
+-    password="your-encryption-password",  # Real encryption
+-)
+-```
+-
+-## Creating Obscured Passwords
+-
+-To create your own obscured passwords:
+-
+-```python
+-from vaultconfig.obscure import obscure, reveal
+-
+-# Obscure a password
+-obscured = obscure("my_password")
+-print(f"Obscured: {obscured}")
+-
+-# Reveal it
+-revealed = reveal(obscured)
+-print(f"Revealed: {revealed}")
+-```
+-
+-Or use the CLI:
+-
+-```bash
+-vaultconfig obscure "my_password"
+-```
+-
+-## INI Format Notes
+-
+-The INI format uses the standard Python `configparser` format with sections:
+-
+-```ini
+-[DEFAULT]
+-ServerAliveInterval = 45
+-Compression = yes
+-
+-[forge.example]
+-User = hg
+-
+-[topsecret.server.example]
+-Port = 50022
+-ForwardX11 = no
+-```
+-
+-**Key Features**:
+-
+-- **DEFAULT section**: Values in `[DEFAULT]` are inherited by all other sections
+-- **Section names**: Support dots (e.g., `forge.example`) and spaces
+-- **Value inheritance**: Sections automatically inherit DEFAULT values
+-- **Value override**: Sections can override DEFAULT values
+-- **Case preservation**: Option names preserve their case (e.g., `User` stays `User`,
+-  not `user`)
+-
+-**Example** - Section inheritance from DEFAULT:
+-
+-```ini
+-[DEFAULT]
+-lh_server = 192.168.0.1
+-
+-[host 1]
+-vh_root = PloneSite1
+-# lh_server is automatically inherited from DEFAULT
+-```
+-
+-When you access `host 1`, it will have both `vh_root` and `lh_server` keys.
+-
+-For flat configurations, use TOML or YAML format instead.
+-
+-## Additional Examples
+-
+-For more advanced usage, see:
++## Files
+ 
+-- **Encryption examples** - Using real encryption for sensitive data
+-- **YAML/TOML formats** - Alternative configuration formats
+-- **Nested configurations** - Complex hierarchical configs
+-- **Multiple environments** - Managing dev/staging/prod configs
++| File | Demonstrates |
++|---|---|
++| `example.py` | Load valid and invalid INI files and validate section values. |
++| `example_default_section.py` | SSH-style sections, inherited defaults, and overrides. |
++| `valid_database.ini`, `invalid_database.ini` | Valid sample and schema-validation failure. |
++| `obscured_database.ini` | Reversible obscuring of a schema-marked value. |
++| `hosts_config.ini` | Host settings inherited from `[DEFAULT]`. |
++| `environments.ini` | Multi-environment sections. |
+ 
+-## Learn More
++## Read next
+ 
+-- [VaultConfig Documentation](../../README.md)
+-- [API Reference](../../docs/api.md)
+-- [Security Guidelines](../../docs/security.md)
++- [Configuration guide](../../docs/configuration.md)
++- [Python API reference](../../docs/api.md)
++- [Examples index](../../docs/examples.md)
+diff --git a/examples/toml_config/README.md b/examples/toml_config/README.md
+index 880f7f3..9bf37b7 100644
+--- a/examples/toml_config/README.md
++++ b/examples/toml_config/README.md
+@@ -1,356 +1,30 @@
+-# TOML Configuration Examples
++# TOML examples
+ 
+-This directory contains complete examples demonstrating the use of `vaultconfig` with
+-TOML format configuration files.
++These files demonstrate TOML configuration using VaultConfig. Shared format, schema, and obscuring behavior is covered in the [configuration guide](../../docs/configuration.md).
+ 
+-## Overview
++## Run
+ 
+-The examples show:
+-
+-1. ✅ **Valid Configuration** - Loading and reading a properly formatted TOML config
+-2. ❌ **Invalid Configuration** - Handling validation errors when config doesn't meet
+-   schema requirements
+-3. 🔐 **Obscured Passwords** - Using password obscuring for sensitive fields
+-4. 📦 **Nested Configuration** - Working with complex nested structures
+-5. 🌍 **Multi-Environment** - Managing dev/staging/prod configurations
+-6. 🎯 **Type Preservation** - Automatic type handling (integers, booleans, arrays, etc.)
+-
+-## Files
+-
+-### Configuration Files
+-
+-- **valid_database.toml** - A valid configuration that passes schema validation
+-- **invalid_database.toml** - A configuration with validation errors (invalid port,
+-  missing password)
+-- **obscured_database.toml** - A configuration with an obscured password field
+-- **nested_config.toml** - Complex nested configuration with tables and sub-tables
+-- **environments.toml** - Multi-environment configuration (auto-generated)
+-- **app_config.toml** - Complete application configuration (auto-generated)
+-- **types_demo.toml** - Demonstration of type handling (auto-generated)
+-
+-### Example Scripts
+-
+-- **example.py** - Main demonstration script showing validation and password obscuring
+-- **example_advanced.py** - Advanced examples showing multi-environment and practical
+-  patterns
+-
+-## Requirements
+-
+-```bash
+-pip install vaultconfig pydantic cryptography
+-```
+-
+-## Running the Examples
+-
+-### Basic Example (Validation & Obscuring)
+-
+-```bash
+-cd examples/toml_config
+-python example.py
+-```
+-
+-This demonstrates:
+-
+-- Loading valid configurations
+-- Catching validation errors
+-- Working with obscured passwords
+-- Accessing nested configuration values
+-
+-### Advanced Examples
+-
+-```bash
+-python example_advanced.py
+-```
+-
+-This demonstrates:
+-
+-- Multi-environment setup (dev/staging/prod)
+-- Complete application configuration
+-- Type preservation and handling
+-- Practical usage patterns
+-
+-## Example Output
+-
+-### Example 1: Valid Configuration
+-
+-```
+-✓ Successfully loaded 'valid_database' configuration
+-
+-Configuration values:
+-  Host:         localhost
+-  Port:         5432
+-  Username:     admin
+-  Database:     myapp_db
+-  SSL Enabled:  True
+-  Password:     mysecretpassword123
+-```
+-
+-### Example 2: Invalid Configuration
+-
+-```
+-✓ Validation correctly detected errors:
+-  Schema validation failed: 2 validation errors
+-  - port: Input should be less than or equal to 65535
+-  - password: Field required
+-```
+-
+-### Example 3: Obscured Password
+-
+-```
+-✓ Successfully loaded 'obscured_database' configuration
+-
+-Raw configuration (passwords obscured):
+-  password: 647MdyXIW80RzH66xwqVxVQ7sFIeRyTK5_qU0ZiBEbkfqbjRVQ
+-
+-Revealed configuration:
+-  password: toml_super_secret_456 (revealed)
+-```
+-
+-### Example 4: Nested Configuration
+-
+-```
+-✓ Successfully loaded 'nested_config' configuration
+-
+-Full configuration structure:
+-database:
+-  host = localhost
+-  port = 5432
+-  database = myapp
+-  pool:
+-    max_connections = 20
+-    min_connections = 5
+-    timeout = 30
+-  ssl:
+-    enabled = True
+-
+-Accessing nested values with dot notation:
+-  database.host: localhost
+-  database.pool.max_connections: 20
+-  api.rate_limit.requests_per_minute: 100
+-```
+-
+-### Example 5: Multi-Environment Configuration
+-
+-```
+-[DEVELOPMENT]
+-  Application: http://localhost:8080
+-  Debug: True
+-  Log Level: DEBUG
+-  Database: localhost:5432/myapp_dev
+-
+-[STAGING]
+-  Application: http://staging.example.com:443
+-  Debug: False
+-  Log Level: INFO
+-  Database: staging-db.example.com:5432/myapp_staging
+-
+-[PRODUCTION]
+-  Application: http://prod.example.com:443
+-  Debug: False
+-  Log Level: WARNING
+-  Database: prod-db.example.com:5432/myapp_prod
+-```
+-
+-## Schema Definition
+-
+-The examples use a Pydantic schema for validation:
+-
+-```python
+-class DatabaseConfig(BaseModel):
+-    """Database configuration schema."""
+-
+-    host: str = Field(description="Database host")
+-    port: int = Field(ge=1, le=65535, description="Database port (1-65535)")
+-    username: str = Field(description="Database username")
+-    password: str = Field(json_schema_extra={"sensitive": True})
+-    database: str = Field(description="Database name")
+-    ssl_enabled: bool = Field(default=False, description="Enable SSL")
+-```
+-
+-The schema enforces:
+-
+-- **Type validation** - All fields must be correct types
+-- **Range validation** - Port must be between 1-65535
+-- **Required fields** - All fields except `ssl_enabled` are required
+-- **Sensitive fields** - `password` is marked as sensitive for obscuring
+-
+-## TOML Format Features
+-
+-### Nested Tables
+-
+-TOML supports nested tables for organized configuration:
+-
+-```toml
+-[database]
+-host = "localhost"
+-port = 5432
+-
+-[database.pool]
+-max_connections = 20
+-min_connections = 5
+-
+-[database.ssl]
+-enabled = true
+-cert_path = "/path/to/cert.pem"
+-```
+-
+-### Type Preservation
+-
+-Unlike INI, TOML preserves data types:
+-
+-```toml
+-# Types are preserved automatically
+-string_value = "Hello"
+-integer_value = 42
+-float_value = 3.14
+-boolean_value = true
+-array_value = [1, 2, 3, 4, 5]
+-```
+-
+-### Arrays
+-
+-TOML supports arrays of any type:
+-
+-```toml
+-# Simple arrays
+-numbers = [1, 2, 3, 4, 5]
+-strings = ["apple", "banana", "cherry"]
+-
+-# Arrays of tables
+-[[servers]]
+-host = "server1.example.com"
+-port = 8080
+-
+-[[servers]]
+-host = "server2.example.com"
+-port = 8081
+-```
+-
+-## Accessing Nested Values
+-
+-Use dot notation to access nested configuration:
+-
+-```python
+-config = manager.get_config("nested_config")
+-
+-# Access nested values
+-host = config.get("database.host")
+-max_conn = config.get("database.pool.max_connections")
+-ssl_enabled = config.get("database.ssl.enabled")
+-
+-# With default values
+-timeout = config.get("database.pool.timeout", 30)
+-```
+-
+-## Password Obscuring vs Encryption
+-
+-⚠️ **Important Security Note**
+-
+-The examples demonstrate **password obscuring**, which is **NOT encryption**:
+-
+-- **Obscuring** prevents casual viewing of passwords in config files
+-- Anyone with access to `vaultconfig` can reveal obscured passwords
+-- The encryption key is hardcoded in the library
+-- Use for development environments or preventing "shoulder surfing"
+-
+-For **real security**, use the encryption features:
+-
+-```python
+-manager = ConfigManager(
+-    config_dir="configs",
+-    format="toml",
+-    password="your-encryption-password",  # Real encryption
+-)
+-```
+-
+-## Creating Obscured Passwords
+-
+-To create your own obscured passwords:
+-
+-```python
+-from vaultconfig.obscure import obscure, reveal
+-
+-# Obscure a password
+-obscured = obscure("my_password")
+-print(f"Obscured: {obscured}")
+-
+-# Reveal it
+-revealed = reveal(obscured)
+-print(f"Revealed: {revealed}")
+-```
+-
+-Or use the CLI:
++From the repository root:
+ 
+ ```bash
+-vaultconfig obscure "my_password"
++python -m pip install -e .
++python examples/toml_config/example.py
++python examples/toml_config/example_advanced.py
+ ```
+ 
+-## Multi-Environment Setup
+-
+-### Environment-Based Configuration
+-
+-```python
+-import os
+-from vaultconfig import ConfigManager
+-
+-# Get current environment
+-env = os.getenv("APP_ENV", "development")
+-
+-# Load environment-specific config
+-manager = ConfigManager(config_dir="./config", format="toml")
+-config = manager.get_config("environments")
+-
+-# Get settings for current environment
+-env_config = config.get_all()[env]
+-```
+-
+-### Environment Variable
+-
+-```bash
+-# Set environment
+-export APP_ENV=production
+-
+-# Run application
+-python app.py
+-```
+-
+-## TOML vs INI
+-
+-| Feature           | TOML      | INI                  |
+-| ----------------- | --------- | -------------------- |
+-| Type preservation | ✅ Yes    | ❌ No (all strings)  |
+-| Nested structures | ✅ Tables | ⚠️ Sections only     |
+-| Arrays            | ✅ Yes    | ❌ No                |
+-| DEFAULT section   | ❌ No     | ✅ Yes (inheritance) |
+-| Comments          | ✅ `#`    | ✅ `;` or `#`        |
+-| Case sensitivity  | ✅ Yes    | ⚠️ Optional          |
+-
+-**Use TOML when:**
+-
+-- You need type preservation (integers, booleans, etc.)
+-- You have complex nested structures
+-- You want arrays or lists
+-- Configuration is application-specific
+-
+-**Use INI when:**
+-
+-- You need DEFAULT section inheritance
+-- Configuration is SSH/systemd-style
+-- You want simple, flat key-value pairs
+-- Compatibility with legacy systems
+-
+-## Additional Examples
+-
+-For more advanced usage, see:
++## Files
+ 
+-- **Encryption examples** - Using real encryption for sensitive data
+-- **YAML format** - Alternative configuration format
+-- **Schema validation** - Complex validation rules
+-- **CLI usage** - Managing configs from command line
++| File | Demonstrates |
++|---|---|
++| `example.py` | Load valid and invalid TOML configurations, validate fields, and read nested values. |
++| `example_advanced.py` | Multi-environment settings, nested tables, and type preservation. |
++| `valid_database.toml`, `invalid_database.toml` | Valid sample and schema-validation failure. |
++| `obscured_database.toml` | Reversible obscuring of a schema-marked value. |
++| `nested_config.toml` | Nested tables and dotted-path access. |
++| `environments.toml`, `app_config.toml`, `types_demo.toml` | Environment, application, and type examples used by the advanced script. |
+ 
+-## Learn More
++## Read next
+ 
+-- [VaultConfig Documentation](../../README.md)
+-- [API Reference](../../docs/api.md)
+-- [Security Guidelines](../../docs/security.md)
+-- [INI Examples](../ini_config/README.md)
++- [Configuration guide](../../docs/configuration.md)
++- [Python API reference](../../docs/api.md)
++- [Examples index](../../docs/examples.md)
+diff --git a/examples/yaml_config/README.md b/examples/yaml_config/README.md
+index ae91645..f7699f8 100644
+--- a/examples/yaml_config/README.md
++++ b/examples/yaml_config/README.md
+@@ -1,511 +1,29 @@
+-# YAML Configuration Examples
++# YAML examples
+ 
+-This directory contains complete examples demonstrating the use of `vaultconfig` with
+-YAML format configuration files.
++These files demonstrate the optional YAML format. Install the extra with `python -m pip install -e '.[yaml]'`. Shared format, schema, and obscuring behavior is covered in the [configuration guide](../../docs/configuration.md).
+ 
+-## Overview
++## Run
+ 
+-The examples show:
+-
+-1. ✅ **Valid Configuration** - Loading and reading a properly formatted YAML config
+-2. ❌ **Invalid Configuration** - Handling validation errors when config doesn't meet
+-   schema requirements
+-3. 🔐 **Obscured Passwords** - Using password obscuring for sensitive fields
+-4. 📦 **Nested Configuration** - Working with complex nested structures
+-5. 🌍 **Multi-Environment** - Managing dev/staging/prod configurations
+-6. 🎯 **Type Preservation** - Automatic type handling (integers, booleans, arrays, null,
+-   etc.)
+-
+-## Files
+-
+-### Configuration Files
+-
+-- **valid_database.yaml** - A valid configuration that passes schema validation
+-- **invalid_database.yaml** - A configuration with validation errors (invalid port,
+-  missing password)
+-- **obscured_database.yaml** - A configuration with an obscured password field
+-- **nested_config.yaml** - Complex nested configuration with hierarchical structures
+-- **environments.yaml** - Multi-environment configuration (auto-generated)
+-- **app_config.yaml** - Complete application configuration (auto-generated)
+-- **types_demo.yaml** - Demonstration of type handling (auto-generated)
+-
+-### Example Scripts
+-
+-- **example.py** - Main demonstration script showing validation and password obscuring
+-- **example_advanced.py** - Advanced examples showing multi-environment and practical
+-  patterns
+-
+-## Requirements
++From the repository root:
+ 
+ ```bash
+-pip install vaultconfig pydantic cryptography PyYAML
+-```
+-
+-**Note**: YAML support requires PyYAML to be installed separately.
+-
+-## Running the Examples
+-
+-### Basic Example (Validation & Obscuring)
+-
+-```bash
+-cd examples/yaml_config
+-python example.py
+-```
+-
+-This demonstrates:
+-
+-- Loading valid configurations
+-- Catching validation errors
+-- Working with obscured passwords
+-- Accessing nested configuration values
+-
+-### Advanced Examples
+-
+-```bash
+-python example_advanced.py
+-```
+-
+-This demonstrates:
+-
+-- Multi-environment setup (dev/staging/prod)
+-- Complete application configuration
+-- Type preservation and handling
+-- Practical usage patterns
+-
+-## Example Output
+-
+-### Example 1: Valid Configuration
+-
+-```
+-✓ Successfully loaded 'valid_database' configuration
+-
+-Configuration values:
+-  Host:         localhost
+-  Port:         5432
+-  Username:     admin
+-  Database:     myapp_db
+-  SSL Enabled:  True
+-  Password:     mysecretpassword123
+-```
+-
+-### Example 2: Invalid Configuration
+-
+-```
+-✓ Validation correctly detected errors:
+-  Schema validation failed: 2 validation errors
+-  - port: Input should be less than or equal to 65535
+-  - password: Field required
+-```
+-
+-### Example 3: Obscured Password
+-
+-```
+-✓ Successfully loaded 'obscured_database' configuration
+-
+-Raw configuration (passwords obscured):
+-  password: 647MdyXIW80RzH66xwqVxVQ7sFIeRyTK5_qU0ZiBEbkfqbjRVQ
+-
+-Revealed configuration:
+-  password: toml_super_secret_456 (revealed)
+-```
+-
+-### Example 4: Nested Configuration
+-
+-```
+-✓ Successfully loaded 'nested_config' configuration
+-
+-Full configuration structure:
+-database:
+-  host = localhost
+-  port = 5432
+-  database = myapp
+-  pool:
+-    max_connections = 20
+-    min_connections = 5
+-    timeout = 30
+-  ssl:
+-    enabled = True
+-
+-Accessing nested values with dot notation:
+-  database.host: localhost
+-  database.pool.max_connections: 20
+-  api.rate_limit.requests_per_minute: 100
+-```
+-
+-### Example 5: Multi-Environment Configuration
+-
+-```
+-[DEVELOPMENT]
+-  Application: http://localhost:8080
+-  Debug: True
+-  Log Level: DEBUG
+-  Database: localhost:5432/myapp_dev
+-
+-[STAGING]
+-  Application: http://staging.example.com:443
+-  Debug: False
+-  Log Level: INFO
+-  Database: staging-db.example.com:5432/myapp_staging
+-
+-[PRODUCTION]
+-  Application: http://prod.example.com:443
+-  Debug: False
+-  Log Level: WARNING
+-  Database: prod-db.example.com:5432/myapp_prod
+-```
+-
+-## Schema Definition
+-
+-The examples use a Pydantic schema for validation:
+-
+-```python
+-class DatabaseConfig(BaseModel):
+-    """Database configuration schema."""
+-
+-    host: str = Field(description="Database host")
+-    port: int = Field(ge=1, le=65535, description="Database port (1-65535)")
+-    username: str = Field(description="Database username")
+-    password: str = Field(json_schema_extra={"sensitive": True})
+-    database: str = Field(description="Database name")
+-    ssl_enabled: bool = Field(default=False, description="Enable SSL")
+-```
+-
+-The schema enforces:
+-
+-- **Type validation** - All fields must be correct types
+-- **Range validation** - Port must be between 1-65535
+-- **Required fields** - All fields except `ssl_enabled` are required
+-- **Sensitive fields** - `password` is marked as sensitive for obscuring
+-
+-## YAML Format Features
+-
+-### Nested Structures
+-
+-YAML uses indentation for nested structures:
+-
+-```yaml
+-database:
+-  host: localhost
+-  port: 5432
+-  pool:
+-    max_connections: 20
+-    min_connections: 5
+-  ssl:
+-    enabled: true
+-    cert_path: /path/to/cert.pem
+-```
+-
+-### Type Preservation
+-
+-YAML automatically preserves data types:
+-
+-```yaml
+-# Types are preserved automatically
+-string_value: Hello, World!
+-integer_value: 42
+-float_value: 3.14
+-boolean_value: true
+-null_value: null
+-```
+-
+-### Arrays (Lists)
+-
+-YAML supports arrays with two syntaxes:
+-
+-```yaml
+-# Block style (recommended for readability)
+-array_block:
+-  - item1
+-  - item2
+-  - item3
+-
+-# Flow style (compact)
+-array_flow: [item1, item2, item3]
+-
+-# Nested arrays
+-servers:
+-  - name: server1
+-    host: server1.example.com
+-    port: 8080
+-  - name: server2
+-    host: server2.example.com
+-    port: 8081
+-```
+-
+-### Comments
+-
+-YAML uses `#` for comments:
+-
+-```yaml
+-# This is a comment
+-host: localhost # Inline comment
+-port: 5432
+-```
+-
+-### Multi-line Strings
+-
+-YAML has several ways to handle multi-line strings:
+-
+-```yaml
+-# Literal block (preserves newlines)
+-description: |
+-  This is a multi-line
+-  description that preserves
+-  line breaks.
+-
+-# Folded block (folds newlines into spaces)
+-summary: >
+-  This is a long text that will be folded into a single line.
+-
+-# Single line with escapes
+-inline: "Line 1\nLine 2\nLine 3"
++python examples/yaml_config/example.py
++python examples/yaml_config/example_advanced.py
+ ```
+ 
+-## Accessing Nested Values
+-
+-Use dot notation to access nested configuration:
+-
+-```python
+-config = manager.get_config("nested_config")
+-
+-# Access nested values
+-host = config.get("database.host")
+-max_conn = config.get("database.pool.max_connections")
+-ssl_enabled = config.get("database.ssl.enabled")
+-
+-# With default values
+-timeout = config.get("database.pool.timeout", 30)
+-```
+-
+-## Password Obscuring vs Encryption
+-
+-⚠️ **Important Security Note**
+-
+-The examples demonstrate **password obscuring**, which is **NOT encryption**:
+-
+-- **Obscuring** prevents casual viewing of passwords in config files
+-- Anyone with access to `vaultconfig` can reveal obscured passwords
+-- The encryption key is hardcoded in the library
+-- Use for development environments or preventing "shoulder surfing"
+-
+-For **real security**, use the encryption features:
+-
+-```python
+-manager = ConfigManager(
+-    config_dir="configs",
+-    format="yaml",
+-    password="your-encryption-password",  # Real encryption
+-)
+-```
+-
+-## Creating Obscured Passwords
+-
+-To create your own obscured passwords:
+-
+-```python
+-from vaultconfig.obscure import obscure, reveal
+-
+-# Obscure a password
+-obscured = obscure("my_password")
+-print(f"Obscured: {obscured}")
+-
+-# Reveal it
+-revealed = reveal(obscured)
+-print(f"Revealed: {revealed}")
+-```
+-
+-Or use the CLI:
+-
+-```bash
+-vaultconfig obscure "my_password"
+-```
+-
+-## Multi-Environment Setup
+-
+-### Environment-Based Configuration
+-
+-```python
+-import os
+-from vaultconfig import ConfigManager
+-
+-# Get current environment
+-env = os.getenv("APP_ENV", "development")
+-
+-# Load environment-specific config
+-manager = ConfigManager(config_dir="./config", format="yaml")
+-config = manager.get_config("environments")
+-
+-# Get settings for current environment
+-env_config = config.get_all()[env]
+-```
+-
+-### Environment Variable
+-
+-```bash
+-# Set environment
+-export APP_ENV=production
+-
+-# Run application
+-python app.py
+-```
+-
+-## YAML vs TOML vs INI
+-
+-| Feature            | YAML              | TOML      | INI                 |
+-| ------------------ | ----------------- | --------- | ------------------- | ----- |
+-| Type preservation  | ✅ Yes            | ✅ Yes    | ❌ No (all strings) |
+-| Nested structures  | ✅ Indentation    | ✅ Tables | ⚠️ Sections only    |
+-| Arrays             | ✅ Yes            | ✅ Yes    | ❌ No               |
+-| Null values        | ✅ `null`         | ❌ No     | ❌ No               |
+-| Multi-line strings | ✅ `              | `and`>`   | ✅ `"""`            | ❌ No |
+-| Comments           | ✅ `#`            | ✅ `#`    | ✅ `;` or `#`       |
+-| Readability        | ✅ Clean          | ✅ Clear  | ✅ Simple           |
+-| Complexity         | ⚠️ Can be complex | ✅ Simple | ✅ Very simple      |
+-
+-**Use YAML when:**
+-
+-- You need human-readable, clean configuration
+-- You have deeply nested structures
+-- You want advanced features (anchors, references, multi-line)
+-- Configuration is complex or hierarchical
+-
+-**Use TOML when:**
+-
+-- You need type preservation with clear syntax
+-- You want something between INI and YAML complexity
+-- You prefer explicit table definitions
+-- Configuration is application-specific
+-
+-**Use INI when:**
+-
+-- You need DEFAULT section inheritance
+-- Configuration is SSH/systemd-style
+-- You want simple, flat key-value pairs
+-- Compatibility with legacy systems
+-
+-## YAML Best Practices
+-
+-### 1. Use Consistent Indentation
+-
+-```yaml
+-# Good - 2 spaces
+-database:
+-  host: localhost
+-  pool:
+-    size: 10
+-
+-# Also good - 4 spaces (but be consistent)
+-database:
+-    host: localhost
+-    pool:
+-        size: 10
+-```
+-
+-### 2. Quote Strings When Necessary
+-
+-```yaml
+-# Quote when value could be misinterpreted
+-version: "1.0" # Without quotes, becomes float 1.0
+-country: "NO" # Without quotes, becomes boolean false
+-octal: "0755" # Without quotes, becomes octal number
+-
+-# No quotes needed for simple strings
+-name: MyApp
+-description: A simple application
+-```
+-
+-### 3. Use Block Style for Arrays
+-
+-```yaml
+-# Good - easier to read and maintain
+-servers:
+-  - host: server1.example.com
+-    port: 8080
+-  - host: server2.example.com
+-    port: 8081
+-
+-# Less readable for complex items
+-servers: [{host: server1.example.com, port: 8080}, {host: server2.example.com, port: 8081}]
+-```
+-
+-### 4. Use `---` Document Separator
+-
+-```yaml
+----
+-# Document starts here
+-app:
+-  name: MyApp
+-  version: 1.0.0
+-```
+-
+-### 5. Avoid Complex YAML Features in Config
+-
+-Avoid these in configuration files (they're for templates):
+-
+-- Anchors and aliases (`&anchor`, `*alias`)
+-- Merge keys (`<<: *default`)
+-- Tags (`!!python/object`)
+-- Multiple documents
+-
+-Keep configuration simple and explicit.
+-
+-## Common YAML Pitfalls
+-
+-### 1. Norway Problem
+-
+-```yaml
+-# Wrong - "NO" becomes boolean false
+-country: NO
+-
+-# Right - quote it
+-country: "NO"
+-```
+-
+-### 2. Version Numbers
+-
+-```yaml
+-# Wrong - becomes float 1.1
+-version: 1.1
+-
+-# Right - quote it
+-version: "1.1"
+-```
+-
+-### 3. Octal Numbers
+-
+-```yaml
+-# Wrong - becomes octal (493 in decimal)
+-port: 0755
+-
+-# Right - don't use leading zeros for decimals
+-port: 755
+-```
+-
+-### 4. Empty Values
+-
+-```yaml
+-# These are all different:
+-key1: # null (None in Python)
+-key2: "" # empty string
+-key3: null # explicit null
+-key4: "null" # string "null"
+-```
+-
+-## Additional Examples
+-
+-For more advanced usage, see:
++## Files
+ 
+-- **Encryption examples** - Using real encryption for sensitive data
+-- **TOML format** - Alternative configuration format
+-- **INI format** - Legacy configuration format
+-- **Schema validation** - Complex validation rules
+-- **CLI usage** - Managing configs from command line
++| File | Demonstrates |
++|---|---|
++| `example.py` | Load valid and invalid YAML configurations and validate fields. |
++| `example_advanced.py` | Multi-environment settings, nested values, and type preservation. |
++| `valid_database.yaml`, `invalid_database.yaml` | Valid sample and schema-validation failure. |
++| `obscured_database.yaml` | Reversible obscuring of a schema-marked value. |
++| `nested_config.yaml` | Nested mappings and dotted-path access. |
++| `environments.yaml`, `app_config.yaml`, `types_demo.yaml` | Environment, application, and type examples used by the advanced script. |
+ 
+-## Learn More
++## Read next
+ 
+-- [VaultConfig Documentation](../../README.md)
+-- [API Reference](../../docs/api.md)
+-- [Security Guidelines](../../docs/security.md)
+-- [TOML Examples](../toml_config/README.md)
+-- [INI Examples](../ini_config/README.md)
+-- [YAML Specification](https://yaml.org/spec/1.2.2/)
++- [Configuration guide](../../docs/configuration.md)
++- [Python API reference](../../docs/api.md)
++- [Examples index](../../docs/examples.md)
+diff --git a/pyproject.toml b/pyproject.toml
+index 876e968..4845e0e 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -8,7 +8,7 @@ include = ["vaultconfig*"]
+ 
+ [project]
+ name = "vaultconfig"
+-description = "Secure configuration management library with encryption support for Python"
++description = "Manage local application configuration and separate application secrets"
+ readme = "README.md"
+ requires-python = ">=3.10"
+ license = "MIT"
+diff --git a/tests/test_documentation.py b/tests/test_documentation.py
+index 83636db..4a24ad7 100644
+--- a/tests/test_documentation.py
++++ b/tests/test_documentation.py
+@@ -1,24 +1,290 @@
+ from __future__ import annotations
+ 
++import importlib.util
++import os
+ import re
++import shutil
++import subprocess
++import sys
+ from pathlib import Path
++from urllib.parse import unquote, urlsplit
+ 
++import click
++from click.testing import CliRunner
++
++import vaultconfig
++import vaultconfig.secrets
++from vaultconfig.cli import main
++
++_REPO_ROOT = Path(__file__).resolve().parents[1]
+ _RST_MARKDOWN_LINK = re.compile(
+-    r"\[[^\]]+\]\([^)]*\.rst(?:#[^)]*)?\)|"
+-    r"^\s*\[[^\]]+\]:\s*\S+\.rst(?:#[^\s]+)?",
++    r"\[[^\]]+\]\([^)]*\.rst(?:#[^)]*)?\)|" r"^\s*\[[^\]]+\]:\s*\S+\.rst(?:#[^\s]+)?",
++    re.MULTILINE,
++)
++_MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\((<[^>]+>|[^)]+)\)")
++_REFERENCE_LINK = re.compile(r"^\s*\[[^\]]+\]:\s*(\S+)", re.MULTILINE)
++_DOC_ROLE = re.compile(r"\{doc\}`([^`]+)`")
++_TOCTREE = re.compile(r"```\{toctree\}[^\n]*\n(.*?)```", re.DOTALL)
++_CLI_ROW = re.compile(r"^\|\s*`vaultconfig ([^`]+)`\s*\|", re.MULTILINE)
++_AUTODOC = re.compile(
++    r"^```\{auto(?:class|function|data)\}\s+(vaultconfig(?:\.[A-Za-z_]\w*)+)\s*$",
+     re.MULTILINE,
+ )
++_INTENTIONAL_PACKAGE_MODULE_EXPORTS = {"crypt", "obscure"}
+ 
+ 
+-def test_user_facing_markdown_links_do_not_reference_rst_docs() -> None:
+-    markdown_files = [
+-        Path("README.md"),
+-        *Path("docs").rglob("*.md"),
+-        *Path("examples").rglob("*.md"),
++def _markdown_files() -> list[Path]:
++    return [
++        _REPO_ROOT / "README.md",
++        *_REPO_ROOT.joinpath("docs").rglob("*.md"),
++        *_REPO_ROOT.joinpath("examples").rglob("*.md"),
+     ]
+ 
+-    for path in markdown_files:
++
++def _local_target(source: Path, destination: str) -> Path | None:
++    destination = destination.strip()
++    if destination.startswith("<") and ">" in destination:
++        destination = destination[1 : destination.index(">")]
++    else:
++        destination = destination.split(maxsplit=1)[0]
++
++    parsed = urlsplit(destination)
++    if parsed.scheme or parsed.netloc or not parsed.path:
++        return None
++    path = unquote(parsed.path)
++    return (source.parent / path).resolve()
++
++
++def test_user_facing_markdown_links_do_not_reference_rst_docs() -> None:
++    for path in _markdown_files():
+         text = path.read_text(encoding="utf-8")
+         assert _RST_MARKDOWN_LINK.search(text) is None, (
+-            f"{path} contains a user-facing link to an .rst document"
++            f"{path.relative_to(_REPO_ROOT)} contains a user-facing "
++            "link to an .rst document"
++        )
++
++
++def test_local_markdown_links_resolve() -> None:
++    for source in _markdown_files():
++        text = source.read_text(encoding="utf-8")
++        destinations = [match.group(1) for match in _MARKDOWN_LINK.finditer(text)]
++        destinations.extend(match.group(1) for match in _REFERENCE_LINK.finditer(text))
++        for destination in destinations:
++            target = _local_target(source, destination)
++            if target is not None:
++                assert target.exists(), (
++                    f"broken local Markdown link in {source.relative_to(_REPO_ROOT)}: "
++                    f"{destination}"
++                )
++
++
++def test_myst_document_references_resolve() -> None:
++    docs_root = _REPO_ROOT / "docs"
++    for source in docs_root.rglob("*.md"):
++        text = source.read_text(encoding="utf-8")
++        for target in _DOC_ROLE.findall(text):
++            target_path = target.split("#", 1)[0]
++            if not Path(target_path).suffix:
++                target_path += ".md"
++            resolved = (source.parent / target_path).resolve()
++            assert resolved.is_file(), (
++                f"broken MyST doc reference in {source.relative_to(_REPO_ROOT)}: "
++                f"{target}"
++            )
++
++
++def test_every_documentation_page_is_in_the_toctree() -> None:
++    docs_root = _REPO_ROOT / "docs"
++    text = (docs_root / "index.md").read_text(encoding="utf-8")
++    documented = {
++        line.strip()
++        for block in _TOCTREE.findall(text)
++        for line in block.splitlines()
++        if line.strip() and not line.lstrip().startswith(":")
++    }
++    expected = {
++        path.relative_to(docs_root).with_suffix("").as_posix()
++        for path in docs_root.rglob("*.md")
++        if path != docs_root / "index.md"
++    }
++    assert documented == expected
++
++
++_MARKDOWN_HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
++
++
++def _lines_without_fenced_code(text: str) -> list[str]:
++    lines: list[str] = []
++    fence_char: str | None = None
++    fence_length = 0
++    for line in text.splitlines():
++        match = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
++        if fence_char is None and match:
++            marker = match.group(1)
++            fence_char = marker[0]
++            fence_length = len(marker)
++            lines.append("__fenced_code_block__")
++        elif fence_char is not None:
++            if match and (
++                match.group(1)[0] == fence_char and len(match.group(1)) >= fence_length
++            ):
++                fence_char = None
++                fence_length = 0
++            lines.append("")
++        else:
++            lines.append(line)
++    return lines
++
++
++def test_handwritten_markdown_has_one_title_and_nonempty_sections() -> None:
++    generated = {_REPO_ROOT / "docs/architecture.md", _REPO_ROOT / "docs/changelog.md"}
++    for source in _markdown_files():
++        if source in generated:
++            continue
++        lines = _lines_without_fenced_code(source.read_text(encoding="utf-8"))
++        headings = [
++            (index, match.group(1))
++            for index, line in enumerate(lines)
++            if (match := _MARKDOWN_HEADING.match(line))
++        ]
++        assert (
++            sum(len(level) == 1 for _, level in headings) == 1
++        ), f"{source.relative_to(_REPO_ROOT)} must have exactly one H1"
++        for index, level in headings:
++            if len(level) == 1:
++                continue
++            first_content = next(
++                (
++                    line
++                    for line in lines[index + 1 :]
++                    if line.strip() and not line.lstrip().startswith("<!--")
++                ),
++                None,
++            )
++            assert first_content is not None and not _MARKDOWN_HEADING.match(
++                first_content
++            ), f"empty section in {source.relative_to(_REPO_ROOT)}: {lines[index]}"
++
++
++def test_example_scripts_linked_from_readme_run(tmp_path: Path) -> None:
++    readme = (_REPO_ROOT / "examples/README.md").read_text(encoding="utf-8")
++    scripts = re.findall(r"^python (examples/[^\s]+\.py)$", readme, re.MULTILINE)
++    assert scripts
++
++    example_root = tmp_path / "examples"
++    shutil.copytree(_REPO_ROOT / "examples", example_root)
++    environment = os.environ.copy()
++    python_path = [str(_REPO_ROOT), environment.get("PYTHONPATH", "")]
++    environment["PYTHONPATH"] = os.pathsep.join(filter(None, python_path))
++
++    for relative_script in scripts:
++        is_yaml_script = relative_script.startswith("examples/yaml_config/")
++        if is_yaml_script and importlib.util.find_spec("yaml") is None:
++            continue
++        script = tmp_path / relative_script
++        result = subprocess.run(
++            [sys.executable, str(script)],
++            cwd=tmp_path,
++            env=environment,
++            capture_output=True,
++            text=True,
++            timeout=30,
+         )
++        assert (
++            result.returncode == 0
++        ), f"{relative_script} exited {result.returncode}:\n{result.stderr}"
++
++
++def _leaf_commands(group: click.Group, prefix: tuple[str, ...] = ()) -> set[str]:
++    result: set[str] = set()
++    for name, command in group.commands.items():
++        path = (*prefix, name)
++        if isinstance(command, click.Group):
++            result.update(_leaf_commands(command, path))
++        else:
++            result.add(" ".join(path))
++    return result
++
++
++def test_cli_reference_matches_click_command_tree() -> None:
++    cli_doc = (_REPO_ROOT / "docs/cli.md").read_text(encoding="utf-8")
++    documented = _CLI_ROW.findall(cli_doc)
++    assert len(documented) == len(set(documented)), "duplicate CLI command in reference"
++    actual = _leaf_commands(main)
++    assert set(documented) == actual, (
++        f"missing from CLI reference: {sorted(actual - set(documented))}; "
++        f"not implemented: {sorted(set(documented) - actual)}"
++    )
++
++
++def test_api_reference_covers_package_exports() -> None:
++    api_doc = (_REPO_ROOT / "docs/api.md").read_text(encoding="utf-8")
++    targets = set(_AUTODOC.findall(api_doc))
++    package_exports = {
++        target.removeprefix("vaultconfig.")
++        for target in targets
++        if target.startswith("vaultconfig.") and len(target.split(".")) == 2
++    }
++    secret_exports = {
++        target.removeprefix("vaultconfig.secrets.")
++        for target in targets
++        if target.startswith("vaultconfig.secrets.") and len(target.split(".")) == 3
++    }
++    expected_package = set(vaultconfig.__all__) - _INTENTIONAL_PACKAGE_MODULE_EXPORTS
++    assert package_exports == expected_package
++    assert _INTENTIONAL_PACKAGE_MODULE_EXPORTS <= set(vaultconfig.__all__)
++    assert secret_exports == set(vaultconfig.secrets.__all__)
++
++
++def test_quickstart_configuration_cli_example(tmp_path: Path) -> None:
++    runner = CliRunner()
++    config_dir = tmp_path / "app-config"
++
++    initialized = runner.invoke(
++        main,
++        ["init", "--config-dir", str(config_dir), "--format", "toml"],
++    )
++    assert initialized.exit_code == 0, initialized.output
++
++    changed = runner.invoke(
++        main,
++        [
++            "set",
++            "--config-dir",
++            str(config_dir),
++            "--create",
++            "database",
++            "host=localhost",
++            "port=5432",
++        ],
++    )
++    assert changed.exit_code == 0, changed.output
++
++    fetched = runner.invoke(
++        main,
++        ["get", "--config-dir", str(config_dir), "database", "host"],
++    )
++    assert fetched.exit_code == 0, fetched.output
++    assert "localhost" in fetched.output
++
++
++def test_quickstart_secret_cli_example_uses_hidden_prompts(tmp_path: Path) -> None:
++    runner = CliRunner()
++    vault_file = tmp_path / "secrets.vault"
++    passphrase = "a sufficiently long test passphrase"
++    secret_value = "test-only-token-value"
++
++    initialized = runner.invoke(
++        main,
++        ["secret", "init", "--vault-file", str(vault_file)],
++        input=f"{passphrase}\n{passphrase}\n",
++    )
++    assert initialized.exit_code == 0, initialized.output
++
++    created = runner.invoke(
++        main,
++        ["secret", "create", "service/token", "--vault-file", str(vault_file)],
++        input=f"{passphrase}\n{secret_value}\n",
++    )
++    assert created.exit_code == 0, created.output
++    assert secret_value not in created.output
+diff --git a/vaultconfig/cli.py b/vaultconfig/cli.py
+index b9db67d..ed69a76 100644
+--- a/vaultconfig/cli.py
++++ b/vaultconfig/cli.py
+@@ -84,7 +84,7 @@ def _get_config_dir(config_dir: str | None) -> Path:
+ @click.group()
+ @click.version_option(version=__version__, prog_name="vaultconfig")
+ def main() -> None:
+-    """VaultConfig - Secure configuration management with encryption support."""
++    """VaultConfig manages local configuration and separate secret storage."""
+ 
+ 
+ main.add_command(secret_cli)
+@@ -290,7 +290,14 @@ def show_command(
+ @click.option("--from-file", type=click.Path(exists=True), help="Import from file")
+ @click.option("--interactive/--no-interactive", default=True, help="Interactive mode")
+ @click.option("--encrypted", "-e", is_flag=True, help="Encrypt this config")
+-@click.option("--password", "-p", help="Encryption password")
++@click.option(
++    "--password",
++    "-p",
++    help=(
++        "Encryption password. Prefer the hidden prompt; argv may expose it "
++        "in history and process listings."
++    ),
++)
+ def create_command(
+     name: str,
+     config_dir: str | None,
+@@ -307,7 +314,7 @@ def create_command(
+     Examples:
+         vaultconfig create database --interactive
+         vaultconfig create api --encrypted
+-        vaultconfig create secrets --encrypted --password "mypass"
++        vaultconfig create secrets --encrypted
+     """
+     try:
+         config_path = _get_config_dir(config_dir)
+@@ -1323,7 +1330,14 @@ def _run_command_with_env(command: list[str], env: dict[str, str]) -> None:
+     help="Config directory (uses default if not specified)",
+ )
+ @click.option("--format", "-f", help="Config format")
+-@click.option("--password", "-p", help="Encryption password")
++@click.option(
++    "--password",
++    "-p",
++    help=(
++        "Encryption password. Prefer the hidden prompt; argv may expose it "
++        "in history and process listings."
++    ),
++)
+ def encrypt_single_command(
+     name: str, config_dir: str | None, format: str | None, password: str | None
+ ) -> None:
+@@ -1333,7 +1347,7 @@ def encrypt_single_command(
+ 
+     Examples:
+         vaultconfig encrypt-file database
+-        vaultconfig encrypt-file api --password "mypass"
++        vaultconfig encrypt-file api
+     """
+     try:
+         config_path = _get_config_dir(config_dir)
+@@ -1437,7 +1451,14 @@ def encrypt_group() -> None:
+     help="Config directory (uses default if not specified)",
+ )
+ @click.option("--format", "-f", help="Config format")
+-@click.option("--password", "-p", help="Encryption password")
++@click.option(
++    "--password",
++    "-p",
++    help=(
++        "Encryption password. Prefer the hidden prompt; argv may expose it "
++        "in history and process listings."
++    ),
++)
+ def encrypt_set_command(
+     config_dir: str | None, format: str | None, password: str | None
+ ) -> None:
+@@ -1447,7 +1468,7 @@ def encrypt_set_command(
+ 
+     Examples:
+         vaultconfig encrypt set
+-        vaultconfig encrypt set --password "mypass"
++        vaultconfig encrypt set
+     """
+     try:
+         config_path = _get_config_dir(config_dir)
+@@ -1599,7 +1620,14 @@ def encryption() -> None:
+     help="Config directory (uses default if not specified)",
+ )
+ @click.option("--format", "-f", help="Config format")
+-@click.option("--password", "-p", help="Encryption password")
++@click.option(
++    "--password",
++    "-p",
++    help=(
++        "Encryption password. Prefer the hidden prompt; argv may expose it "
++        "in history and process listings."
++    ),
++)
+ def encrypt_dir_command(
+     config_dir: str | None, format: str | None, password: str | None
+ ) -> None:
+@@ -1609,7 +1637,7 @@ def encrypt_dir_command(
+ 
+     Examples:
+         vaultconfig encrypt-dir
+-        vaultconfig encrypt-dir --password "mypass"
++        vaultconfig encrypt-dir
+     """
+     try:
+         config_path = _get_config_dir(config_dir)
