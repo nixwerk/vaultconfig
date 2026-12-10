@@ -22,11 +22,26 @@ lost passphrase. See {doc}`backup-recovery`.
 Initialization refuses overwrite. Inspect the selected path and use the existing vault
 or choose a new path. See {doc}`secrets`.
 
-## Vault directory must be private and user-owned
+## Vault path or permissions are unsafe
 
-On POSIX the containing directory and vault files must have safe ownership and
-permissions. Inspect ownership and mode, then use a private directory owned by the
-current user. Avoid symlinks. See {doc}`security`.
+On POSIX systems FileVault validates the entire directory chain. The vault's containing
+directory must be owned by the current user and have mode `0700`. Ancestor directories
+must not be group- or world-writable unless protected by the sticky bit. A private
+`0700` child directory is not sufficient when a higher ancestor is writable by other
+users.
+
+The error identifies the component that failed and reports its mode or owner where
+available. Inspect every component in the resolved vault path with tools such as:
+
+```console
+namei -l /absolute/path/to/backup.vault
+stat -c '%A %a %u:%g %n' /path/to/ancestor /path/to/private-directory
+```
+
+Vault files must have mode `0600` and be owned by the current user. Avoid symlinks in
+the path. On Synology DSM, VaultConfig checks POSIX mode bits and ownership; it does not
+interpret DSM ACLs. Do not change permissions on a shared system directory without
+understanding its other users and services. See {doc}`security` and {doc}`secrets`.
 
 ## Vault changed during this unlocked session
 

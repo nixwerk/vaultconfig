@@ -16,11 +16,20 @@ profile, and agent runtime inaccessible to coding tools running under another ac
 | Backup credentials       | Required access               | None unless explicitly needed |
 | Coding projects          | None unless explicitly needed | Read/write                    |
 
-As `backupsvc`, create a protected vault at the selected shared-folder path:
+As `backupsvc`, initialize the vault in a dedicated path whose complete ancestor chain
+has been checked against FileVault's POSIX policy. The path below is illustrative only;
+a private `0700` child does not make a writable ancestor safe.
 
 ```bash
 vaultconfig secret init --vault-file /volume1/private/vaultconfig/backup.vault
 ```
+
+Before initialization, verify the POSIX mode of every component in the selected path.
+FileVault rejects a non-sticky ancestor that is group- or world-writable. DSM ACL
+restrictions do not override this check because VaultConfig does not evaluate DSM ACLs.
+Do not change permissions on a shared system directory without understanding its other
+users and services. Prefer a genuinely private home or dedicated location for
+`backupsvc`, then verify the actual path and modes on the target DSM device.
 
 Add a metadata-only profile to `~/.config/vaultconfig/vaults.toml`:
 
@@ -30,10 +39,6 @@ backend = "file"
 path = "/volume1/private/vaultconfig/backup.vault"
 agent = true
 ```
-
-Use a directory owned by `backupsvc` with private permissions. Keep the encrypted backup
-separate from its passphrase. See {doc}`../secrets` for FileVault backup and recovery
-limits.
 
 ## Choose and verify the runtime path
 

@@ -379,57 +379,198 @@ def test_file_vault_uses_private_directory_file_and_lock_modes(tmp_path: Path) -
     )
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX symlink checks are unavailable")
-def test_file_vault_rejects_symlinked_file_and_parent(tmp_path: Path) -> None:
-    real_dir = tmp_path / "real"
-    real_dir.mkdir(mode=0o700)
-    real_vault = FileVault(real_dir / "credentials.vault")
-    real_vault.initialize(PASSPHRASE)
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
+def test_file_vault_reports_writable_shared_ancestor(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o770)
+    private = shared / "private"
+    private.mkdir()
+    private.chmod(0o700)
+    passphrase = "unique-do-not-disclose-passphrase"
 
-    file_link = tmp_path / "file-link.vault"
-    file_link.symlink_to(real_vault.path)
-    with pytest.raises(VaultPermissionError):
-        FileVault(file_link).inspect()
-    with pytest.raises(VaultPermissionError), FileVault(file_link).open(PASSPHRASE):
-        pass
+    with pytest.raises(VaultPermissionError) as exc_info:
+        FileVault(private / "credentials.vault").initialize(passphrase)
 
-    parent_link = tmp_path / "parent-link"
-    parent_link.symlink_to(real_dir, target_is_directory=True)
-    with pytest.raises(VaultPermissionError):
-        FileVault(parent_link / "new.vault").initialize(PASSPHRASE)
+    error = exc_info.value
+    assert isinstance(error, VaultError)
+    assert error.reason == "shared-writable-ancestor"
+    assert error.path == shared
+    assert error.mode == 0o770
+    assert error.owner_uid == shared.stat().st_uid
+    assert passphrase not in str(error)
+    assert passphrase not in repr(error)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
-def test_file_vault_rejects_unsafe_file_permissions(tmp_path: Path) -> None:
-    path = tmp_path / "credentials.vault"
-    vault = FileVault(path)
-    vault.initialize(PASSPHRASE)
-    path.chmod(0o644)
-    with pytest.raises(VaultPermissionError), vault.open(PASSPHRASE):
-        pass
+def test_file_vault_accepts_sticky_writable_ancestor(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o1777)
+    private = shared / "private"
+    private.mkdir()
+    private.chmod(0o700)
+
+    path = private / "credentials.vault"
+    FileVault(path).initialize(PASSPHRASE)
+
+    assert path.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
+@pytest.mark.parametrize("mode", [0o750, 0o1700])
+def test_file_vault_reports_private_directory_mode(tmp_path: Path, mode: int) -> None:
+    private = tmp_path / "private"
+    private.mkdir()
+    private.chmod(mode)
+
+    with pytest.raises(VaultPermissionError) as exc_info:
+        FileVault(private / "credentials.vault").initialize(PASSPHRASE)
+
+    error = exc_info.value
+    assert error.reason == "private-directory-required"
+    assert error.path == private
+    assert error.mode == mode
+    assert error.expected_mode == 0o700
 
 
 @pytest.mark.skipif(
     os.name != "posix" or not hasattr(os, "geteuid"),
     reason="POSIX ownership checks are unavailable",
 )
-def test_file_vault_rejects_wrong_file_owner(
+def test_file_vault_reports_private_directory_owner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    private.chmod(0o700)
+    owner_uid = os.geteuid()
+    monkeypatch.setattr("vaultconfig.secrets.fileio.os.geteuid", lambda: owner_uid + 1)
+
+    with pytest.raises(VaultPermissionError) as exc_info:
+        FileVault(private / "credentials.vault").initialize(PASSPHRASE)
+
+    error = exc_info.value
+    assert error.reason == "private-directory-required"
+    assert error.path == private
+    assert error.mode == 0o700
+    assert error.owner_uid == owner_uid
+    assert error.expected_mode == 0o700
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlink checks are unavailable")
+def test_file_vault_rejects_symlinked_file_and_parent(tmp_path: Path) -> None:
+    real_dir = tmp_path / "real"
+    real_dir.mkdir(mode=0o700)
+    real_dir.chmod(0o700)
+    real_vault = FileVault(real_dir / "credentials.vault")
+    real_vault.initialize(PASSPHRASE)
+
+    file_link = tmp_path / "file-link.vault"
+    file_link.symlink_to(real_vault.path)
+    with pytest.raises(VaultPermissionError) as file_error:
+        FileVault(file_link).inspect()
+    assert file_error.value.reason == "file-not-regular"
+    assert file_error.value.path == file_link
+
+    parent_link = tmp_path / "parent-link"
+    parent_link.symlink_to(real_dir, target_is_directory=True)
+    with pytest.raises(VaultPermissionError) as parent_error:
+        FileVault(parent_link / "new.vault").initialize(PASSPHRASE)
+    assert parent_error.value.reason == "unsafe-directory-component"
+    assert parent_error.value.path == parent_link
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
+def test_file_vault_reports_unsafe_file_permissions(tmp_path: Path) -> None:
+    path = tmp_path / "credentials.vault"
+    vault = FileVault(path)
+    vault.initialize(PASSPHRASE)
+    path.chmod(0o644)
+
+    with pytest.raises(VaultPermissionError) as exc_info:
+        vault.inspect()
+
+    error = exc_info.value
+    assert error.reason == "file-mode"
+    assert error.path == path
+    assert error.mode == 0o644
+    assert error.expected_mode == 0o600
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or not hasattr(os, "geteuid"),
+    reason="POSIX ownership checks are unavailable",
+)
+def test_file_vault_reports_wrong_file_owner(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     vault = FileVault(tmp_path / "credentials.vault")
     vault.initialize(PASSPHRASE)
     original_fstat = os.fstat
+    owner_uid = os.stat(vault.path).st_uid
 
     def wrong_owner_fstat(descriptor: int) -> os.stat_result:
         info = original_fstat(descriptor)
         values = list(info)
-        values[4] = info.st_uid + 1
+        values[4] = owner_uid + 1
         return os.stat_result(values)
 
     monkeypatch.setattr("vaultconfig.secrets.fileio.os.fstat", wrong_owner_fstat)
-    with pytest.raises(VaultPermissionError, match="user-owned"):
+    with pytest.raises(VaultPermissionError) as exc_info:
         vault.inspect()
+
+    error = exc_info.value
+    assert error.reason == "file-owner"
+    assert error.path == vault.path
+    assert error.mode == 0o600
+    assert error.owner_uid == owner_uid + 1
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
+def test_file_vault_reports_unsafe_lock_component(tmp_path: Path) -> None:
+    vault = FileVault(tmp_path / "credentials.vault")
+    lock_path = tmp_path / ".credentials.vault.lock"
+    lock_path.symlink_to(tmp_path / "unrelated")
+
+    with pytest.raises(VaultPermissionError) as exc_info:
+        vault.initialize(PASSPHRASE)
+
+    assert exc_info.value.reason == "lock-not-regular"
+    assert exc_info.value.path == lock_path
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or not hasattr(os, "geteuid"),
+    reason="POSIX ownership checks are unavailable",
+)
+def test_file_vault_reports_wrong_lock_owner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vault = FileVault(tmp_path / "credentials.vault")
+    lock_path = tmp_path / ".credentials.vault.lock"
+    lock_path.touch()
+    lock_path.chmod(0o600)
+    owner_uid = os.stat(lock_path).st_uid
+    original_fstat = os.fstat
+
+    def wrong_owner_fstat(descriptor: int) -> os.stat_result:
+        info = original_fstat(descriptor)
+        values = list(info)
+        values[4] = owner_uid + 1
+        return os.stat_result(values)
+
+    monkeypatch.setattr("vaultconfig.secrets.fileio.os.fstat", wrong_owner_fstat)
+    with pytest.raises(VaultPermissionError) as exc_info:
+        vault.initialize(PASSPHRASE)
+
+    assert exc_info.value.reason == "lock-owner"
+    assert exc_info.value.path == lock_path
+    assert exc_info.value.owner_uid == owner_uid + 1
 
 
 def test_file_vault_rejects_oversized_file_before_unlock(tmp_path: Path) -> None:

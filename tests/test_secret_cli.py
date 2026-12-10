@@ -31,8 +31,105 @@ def test_secret_init_prompts_for_passphrase_without_echoing_it(tmp_path: Path) -
 
     assert result.exit_code == 0, result.output
     assert "Vault initialized." in result.output
+    assert "Vault passphrase:" in result.output
+    assert "Repeat for confirmation:" in result.output
     assert PASSPHRASE not in result.output
     assert path.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
+def test_secret_init_rejects_unsafe_explicit_path_before_prompt(
+    tmp_path: Path,
+) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o770)
+    private = shared / "private"
+    private.mkdir()
+    private.chmod(0o700)
+    path = private / "vault.vault"
+
+    result = CliRunner().invoke(main, ["secret", "init", "--vault-file", str(path)])
+
+    assert result.exit_code != 0
+    assert "Vault passphrase" not in result.output
+    assert str(shared) in result.output
+    assert "0770" in result.output
+    assert "writable by group or others" in result.output
+    assert "sticky bit" in result.output
+    assert PASSPHRASE not in result.output
+    assert not path.exists()
+    assert not (private / ".vault.vault.lock").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
+def test_secret_init_rejects_unsafe_profile_path_before_prompt(
+    tmp_path: Path,
+) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o770)
+    private = shared / "private"
+    private.mkdir()
+    private.chmod(0o700)
+    path = private / "backup.vault"
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "vaults.toml").write_text(
+        f'[backup]\npath = "{path.as_posix()}"\nbackend = "file"\n',
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(
+        main,
+        ["secret", "--config-dir", str(config_dir), "--vault", "backup", "init"],
+    )
+
+    assert result.exit_code != 0
+    assert "Vault passphrase" not in result.output
+    assert str(shared) in result.output
+    assert "0770" in result.output
+    assert "writable by group or others" in result.output
+    assert PASSPHRASE not in result.output
+    assert not path.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
+def test_secret_init_revalidates_path_after_passphrase_prompt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    private.chmod(0o700)
+    path = private / "vault.vault"
+    prompt_calls: list[bool] = []
+
+    def make_path_unsafe(*, confirm: bool = False) -> str:
+        prompt_calls.append(confirm)
+        private.chmod(0o770)
+        return PASSPHRASE
+
+    monkeypatch.setattr("vaultconfig.secret_cli._prompt_passphrase", make_path_unsafe)
+    result = CliRunner().invoke(main, ["secret", "init", "--vault-file", str(path)])
+    private.chmod(0o700)
+
+    assert result.exit_code != 0
+    assert prompt_calls == [True]
+    assert str(private) in result.output
+    assert "0770" in result.output
+    assert not path.exists()
+
+
+def test_secret_init_detects_existing_vault_before_prompt(tmp_path: Path) -> None:
+    path = tmp_path / "vault.vault"
+    FileVault(path).initialize(PASSPHRASE)
+
+    result = CliRunner().invoke(main, ["secret", "init", "--vault-file", str(path)])
+
+    assert result.exit_code != 0
+    assert "Vault passphrase" not in result.output
+    assert "vault file already exists" in result.output
 
 
 def test_create_uses_hidden_prompt_and_refuses_existing_secret(tmp_path: Path) -> None:

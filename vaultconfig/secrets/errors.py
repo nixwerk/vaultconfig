@@ -1,3 +1,7 @@
+import os
+from pathlib import Path
+
+
 class VaultError(Exception):
     """Base class for secret-storage failures."""
 
@@ -44,7 +48,27 @@ class VaultUnlockError(VaultError):
 
 
 class VaultPermissionError(VaultError):
-    """Raised when vault filesystem permissions are unsafe."""
+    """Raised when vault filesystem permissions are unsafe.
+
+    ``reason`` and the optional filesystem metadata are stable for API callers.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str | None = None,
+        path: str | os.PathLike[str] | None = None,
+        mode: int | None = None,
+        owner_uid: int | None = None,
+        expected_mode: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.path = None if path is None else Path(path)
+        self.mode = mode
+        self.owner_uid = owner_uid
+        self.expected_mode = expected_mode
 
 
 class VaultConflictError(VaultError):

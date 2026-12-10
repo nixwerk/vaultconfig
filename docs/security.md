@@ -82,10 +82,15 @@ lost FileVault passphrase and lost OS keyring data have no VaultConfig recovery 
 ## Filesystem behavior and concurrency
 
 On POSIX, configuration writes use private temporary files with mode `0600` and atomic
-replacement. FileVault additionally requires a user-owned private containing directory,
-and owner-only vault and lock files. It rejects unsafe paths and symlinks. Windows ACLs
-are not audited or changed by the FileVault backend; protect the vault directory with
-Windows permissions.
+replacement. FileVault path safety covers every directory component leading to the
+vault. The containing directory must be owned by the current user and have mode `0700`.
+An intermediate group- or world-writable directory is rejected unless it has the sticky
+bit, because a writable ancestor can allow another user to rename, replace, or redirect
+path components even when the final directory is private. FileVault rejects symlinks.
+Vault files and safe regular lock files must be owned by the current user with mode
+`0600`. These checks use POSIX ownership and mode bits; DSM ACL policy is not evaluated.
+Windows ACLs are not audited or changed by the FileVault backend, so protect the vault
+directory with Windows permissions.
 
 FileVault locks modifications and compares the on-disk revision with the unlocked
 session before committing. A stale session raises `VaultConflictError` rather than

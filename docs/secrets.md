@@ -137,11 +137,18 @@ with plaintext limited to approximately 12 MiB. File-vault format, permission, c
 and unlock errors use `VaultError` subclasses. A missing value is distinct from a
 backend failure: unavailable keyring operations raise `SecretStoreUnavailableError`.
 
-On POSIX, FileVault requires a user-owned private directory and owner-only vault and
-lock files. It rejects unsafe paths and permissions. Its Windows backend does not audit
-or change access-control lists, so use a directory protected by the current user's
-Windows permissions. Two unlocked sessions cannot silently overwrite one another; a
-stale session receives `VaultConflictError` after another session commits an update.
+On POSIX, FileVault requires the vault's containing directory to be owned by the current
+user with mode `0700`. Ancestor directories must not be group- or world-writable unless
+they have the sticky bit. Vault files and lock files must be regular files owned by the
+current user with mode `0600`. Symlinked path components are rejected. Permission
+failures are `VaultPermissionError` instances, which expose a stable reason and
+applicable path, mode, owner UID, and expected mode metadata while remaining
+`VaultError` subclasses.
+
+The Windows backend does not audit or change access-control lists, so use a directory
+protected by the current user's Windows permissions. Two unlocked sessions cannot
+silently overwrite one another; a stale session receives `VaultConflictError` after
+another session commits an update.
 
 ## Use the local agent
 
