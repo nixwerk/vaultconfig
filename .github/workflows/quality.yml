@@ -26,6 +26,8 @@ jobs:
       - name: mypy
         run: mypy vaultconfig
       - name: Sphinx
-        run: python -m sphinx -W -b html docs build/docs
+        run: python docs/make.py html
+      - name: Sphinx doctest
+        run: python docs/make.py doctest
       - name: pre-commit
         run: pre-commit run --all-files

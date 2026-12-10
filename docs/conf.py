@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.abspath("../vaultconfig"))
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
 project = "vaultconfig"
-copyright = "2025, Holger Nahrstaedt"
+copyright = "2025-2026, Holger Nahrstaedt"
 author = "Holger Nahrstaedt"
 
 # -- General configuration ---------------------------------------------------
@@ -53,8 +53,6 @@ napoleon_attr_annotations = True
 
 # Autodoc settings
 autodoc_default_options = {
-    "members": True,
-    "undoc-members": True,
     "show-inheritance": True,
     "member-order": "bysource",
 }

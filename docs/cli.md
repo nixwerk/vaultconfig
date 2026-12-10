@@ -1,167 +1,72 @@
 # Command-line reference
 
-The `vaultconfig` command manages configuration files. Run `vaultconfig --help` or
-`vaultconfig <command> --help` for the options supported by the installed version.
+Use `vaultconfig --help` to list top-level commands, `vaultconfig --version` to print the installed version, or `vaultconfig COMMAND --help` for that command's exact options and defaults.
 
-## Directory and format selection
+## Configuration directory and format
 
-If no directory is supplied, the CLI uses its platform default: `~/.config/vaultconfig`
-on Linux and macOS, or `%APPDATA%\vaultconfig` on Windows. `VAULTCONFIG_DIR` overrides
-that default.
+An explicit `--config-dir` takes precedence over `VAULTCONFIG_DIR`. Otherwise, Unix-like systems use `$XDG_CONFIG_HOME/vaultconfig` when set, or `~/.config/vaultconfig`; Windows uses `%APPDATA%\vaultconfig`, falling back to `~/vaultconfig` when `APPDATA` is unset. Some commands use aliases such as `-d`, `-C`, or `--dir`; check the individual help.
 
-Commands expose different directory option aliases: for example, `init` and `set` use
-`-d`, while `get`, `create`, and `export` use `-C`. Most accept the long option
-`--config-dir`; `list` instead uses `--dir` and also accepts a positional directory.
-Check the command-specific help rather than assuming short aliases are uniform.
+Format selection is per command, not saved in the directory. `init` defaults to TOML. Commands that autodetect format use the selected or detected format; if a directory contains multiple managed formats, specify `--format`. Managed formats are TOML, YAML, and INI. Import also accepts JSON.
 
-Commands that autodetect the configuration format accept a single format in the
-directory. If multiple formats are present, specify `--format`. TOML is used as the
-default when no format is detected. Managed YAML files support `.yaml` and `.yml`.
+## Command index
 
-## Create and read configurations
+This index lists each implemented leaf command. The first column is checked against the installed Click command tree by the documentation tests.
 
-```bash
-vaultconfig init --config-dir ./app-config --format toml
-vaultconfig set --config-dir ./app-config --create database host=localhost port=5432
-vaultconfig get --config-dir ./app-config database host
-vaultconfig show --config-dir ./app-config database --output json
-vaultconfig list --dir ./app-config --output plain
-```
+| Command | Argument shape | Purpose |
+|---|---|---|
+| `vaultconfig init` | Options | Create or initialize a configuration directory. |
+| `vaultconfig list` | `[CONFIG_DIR]` | List configuration names and encryption state. |
+| `vaultconfig show` | `NAME` | Display one configuration, optionally revealing obscured values. |
+| `vaultconfig create` | `NAME` | Create a configuration, optionally encrypted. |
+| `vaultconfig set` | `NAME ASSIGNMENTS...` | Set configuration values or create a missing configuration. |
+| `vaultconfig get` | `NAME KEY` | Read one configuration value. |
+| `vaultconfig unset` | `NAME KEYS...` | Remove keys from a configuration. |
+| `vaultconfig delete` | `NAME` | Delete a configuration. |
+| `vaultconfig copy` | `SOURCE DEST` | Copy one configuration to another name. |
+| `vaultconfig rename` | `OLD_NAME NEW_NAME` | Rename a configuration. |
+| `vaultconfig validate` | `NAME` | Validate a configuration against a schema. |
+| `vaultconfig import` | `NAME` | Import a configuration from a file. |
+| `vaultconfig export` | `NAME` | Export a configuration to a file or stdout. |
+| `vaultconfig export-env` | `NAME` | Render configuration values as shell environment commands. |
+| `vaultconfig run` | `NAME COMMANDLINE...` | Run a command with configuration values in its environment. |
+| `vaultconfig encrypt set` | Options | Set directory-level encryption for managed configurations. |
+| `vaultconfig encrypt check` | Options | Report encryption status for configurations. |
+| `vaultconfig encrypt remove` | Options | Remove directory-level configuration encryption. |
+| `vaultconfig encrypt-file` | `NAME` | Encrypt one configuration file. |
+| `vaultconfig decrypt-file` | `NAME` | Decrypt one configuration file. |
+| `vaultconfig encrypt-dir` | Options | Encrypt all managed configurations in a directory. |
+| `vaultconfig decrypt-dir` | Options | Decrypt all managed configurations in a directory. |
+| `vaultconfig encryption status` | Options | Show encryption status. |
+| `vaultconfig obscure generate-key` | Options | Generate a custom key for reversible obscuring. |
+| `vaultconfig secret init` | Options | Initialize an encrypted FileVault. |
+| `vaultconfig secret create` | `NAME` | Add a secret, refusing to replace an existing name. |
+| `vaultconfig secret set` | `NAME` | Create or replace a secret. |
+| `vaultconfig secret get` | `NAME` | Check for a secret or deliberately print it with `--stdout`. |
+| `vaultconfig secret delete` | `NAME` | Delete a secret entry. |
+| `vaultconfig secret list` | Options | List secret names without values. |
+| `vaultconfig secret inspect` | Options | Inspect validated vault metadata without unlocking it. |
+| `vaultconfig secret passwd` | Options | Change the vault passphrase. |
+| `vaultconfig secret run` | `[COMMAND]...` | Deliver selected secrets to a child process. |
+| `vaultconfig agent start` | Options | Start the POSIX agent, locked. |
+| `vaultconfig agent unlock` | `VAULT` | Unlock a named profile with a hidden passphrase prompt. |
+| `vaultconfig agent lock` | Options | Lock all active agent vault sessions. |
+| `vaultconfig agent status` | Options | Show agent availability and vault lock state. |
+| `vaultconfig agent stop` | Options | Lock sessions and stop the agent. |
 
-`init` creates the directory and reports the format used for that invocation. It does
-not persist a format setting or enable encryption. `set --create` creates the
-configuration when it is absent. `get` and `show` can reveal values that were previously
-obscured when passed `--reveal`.
+## Configuration commands
 
-Use `--obscure` only when you explicitly want reversible concealment of an assigned
-string:
+`init` creates the directory but does not save a format preference. `set --create` can create the configuration when it is missing. `show` uses `--reveal` to display values that were stored with reversible obscuring. Obscuring is not encryption; use {doc}`configuration` for field and schema behavior.
 
-```bash
-vaultconfig set --config-dir ./app-config --obscure database password=VALUE
-```
+The `import` command accepts JSON, YAML, TOML, or INI and refuses to replace an existing configuration unless `--overwrite` is supplied. `export` supports JSON, YAML, and TOML. Both commands support repeated include and exclude filters. See {doc}`configuration` for examples and format semantics.
 
-This is not a substitute for encrypted storage. Avoid placing literal credentials in
-shell history.
+`run` flattens nested values and normalizes key names. It uppercases variable names by default, and its environment prefix defaults to the empty string. Use `--no-uppercase` to preserve case. `export-env` supports Bash, Zsh, Fish, Nushell, and PowerShell; use `--dry-run` to inspect generated shell commands before evaluating them.
 
-## Import and export
+## Configuration encryption
 
-```bash
-vaultconfig import --config-dir ./app-config database --from-file database.json
-vaultconfig export --config-dir ./app-config database --export-format json --output database.json
-```
+`create --encrypted` creates one encrypted configuration. `encrypt set`, `encrypt check`, and `encrypt remove` manage directory-level encryption. The file and directory commands operate separately. See {doc}`encryption` for prompts, password sources, backup guidance, and the warning about `--password`: supplying a password in argv may expose it through shell history, process inspection, or command logs. The hidden prompt is the normal interactive path.
 
-Import accepts JSON, YAML, TOML, or INI. It autodetects the input format when
-`--import-format` is omitted and refuses to replace an existing configuration unless
-`--overwrite` is supplied. Export supports JSON, YAML, and TOML. Both commands support
-repeated `--include` and `--exclude` filters; export also supports `--reveal`.
+## Secrets and local agent
 
-## Execute with environment variables
+The secret CLI and vault profiles use FileVault. `KeyringVault` is available through the Python API, not as a CLI backend. The secret command group takes `--vault-file PATH` for direct selection or `--vault NAME` for a metadata-only profile. Secret values are entered at a hidden prompt or read through `--stdin` or `--fd`; they are not accepted as command arguments. `secret get` does not print a value unless `--stdout` is requested.
 
-`run` flattens nested values, normalizes dotted and hyphenated keys to underscores, and
-converts keys to uppercase by default. Its prefix defaults to the empty string, not the
-configuration name.
-
-```bash
-vaultconfig run --config-dir ./app-config --prefix DB_ database python app.py
-vaultconfig run --config-dir ./app-config --no-uppercase database python app.py
-vaultconfig run --config-dir ./app-config --no-override database python app.py
-```
-
-`export-env` supports Bash, Zsh, Fish, Nushell, and PowerShell. Use `--dry-run` to
-inspect a preview before evaluating generated shell commands. Its default prefix is also
-empty.
-
-```bash
-vaultconfig export-env --config-dir ./app-config database --prefix DB_ --shell bash --dry-run
-```
-
-Both `run` and `export-env` support `--uppercase` and `--no-uppercase`.
-
-## Configuration-file encryption
-
-The CLI provides V1 configuration-file encryption separately from directory
-initialization. `create --encrypted` creates one encrypted configuration. `encrypt set`
-sets or changes directory-level encryption for the loaded configurations;
-`encrypt check` reports status, and `encrypt remove` removes encryption. The
-`encrypt-file`, `decrypt-file`, `encrypt-dir`, and `decrypt-dir` commands offer file-
-and directory-level operations.
-
-```bash
-vaultconfig create --config-dir ./app-config --encrypted database
-vaultconfig encrypt set --config-dir ./app-config
-vaultconfig encrypt check --config-dir ./app-config
-```
-
-Password prompts and password-related environment variables are described in
-{doc}`security`. V1 configuration encryption is distinct from the V2 `FileVault` format.
-
-## Command groups
-
-## FileVault secrets and local agent
-
-`secret init` creates an empty V2 FileVault. Use `--vault-file PATH` for an explicit
-path or `--vault NAME` for a metadata-only profile in `vaults.toml`. `secret create`
-refuses to replace an existing name, while `secret set` may replace it. Values are
-entered at a hidden prompt by default, or supplied through `--stdin` or `--fd FD`.
-Secret values are not accepted as positional or option arguments.
-
-`secret get NAME` checks for the named secret without printing its value. Add `--stdout`
-only when the receiving command or pipeline should receive the value. Add
-`--agent-required` to fail immediately if the local agent is unavailable or locked. That
-mode never prompts and never falls back to opening FileVault directly. `secret list`,
-`secret inspect`, `secret delete`, and `secret passwd` list names, report non-secret
-vault metadata, delete entries, and change the vault passphrase.
-
-The local agent commands are:
-
-```bash
-vaultconfig agent start --background
-vaultconfig agent unlock backup --ttl 8h
-vaultconfig agent status
-vaultconfig agent lock
-vaultconfig agent stop
-```
-
-The optional agent is POSIX-only and starts locked. `unlock` prompts for the passphrase.
-`--ttl 0` disables the session expiry timer. `lock` locks all vault sessions, and `stop`
-locks sessions before stopping the agent. The agent uses a private Unix socket and has
-no TCP or HTTP listener.
-
-`secret run` resolves every requested secret before creating the child process. It never
-uses a shell and does not substitute secrets into arguments:
-
-```bash
-vaultconfig secret run --vault backup --agent-required \
-    --env GH_TOKEN=github/personal -- github-backup
-vaultconfig secret run --vault backup --stdin imap/password -- mbsync -a
-vaultconfig secret run --vault backup --fd 3=signing/key -- signer
-vaultconfig secret run --vault backup \
-    --runtime-file TOKEN_FILE=chatgpt/session --require-volatile-runtime -- exporter
-```
-
-Environment injection exposes the value in the child environment. Use stdin or a
-supported inherited file descriptor when the program accepts them. On supported POSIX
-systems, `--fd` uses an anonymous memory-backed descriptor. Runtime files are created
-with random names and mode `0600` under the private runtime directory, then unlinked
-after the child exits. Unlinking is not secure deletion. `--require-volatile-runtime`
-succeeds only when Linux mount information verifies that the runtime directory is on
-`tmpfs` or `ramfs`; it fails closed when that policy cannot be verified. See
-{doc}`secrets` and {doc}`security` for limits and recovery behavior.
-
-See {doc}`agent` for profiles, lifecycle details, and deployment guidance.
-
-| Command                                    | Purpose                                                |
-| ------------------------------------------ | ------------------------------------------------------ |
-| `init`, `create`, `set`, `unset`, `delete` | Create and change configuration files and values       |
-| `list`, `show`, `get`                      | Inspect configurations and values                      |
-| `import`, `export`                         | Read and write interchange formats                     |
-| `run`, `export-env`                        | Provide configuration values to processes or shells    |
-| `encrypt`, `encrypt-file`, `encrypt-dir`   | Encrypt configuration files                            |
-| `decrypt-file`, `decrypt-dir`              | Remove configuration-file encryption                   |
-| `encryption`                               | Show encryption status                                 |
-| `copy`, `rename`                           | Copy or rename a configuration                         |
-| `validate`                                 | Validate a configuration against a YAML or JSON schema |
-| `obscure generate-key`                     | Generate a custom key for reversible obscuring         |
-| `secret`, `agent`                          | Manage FileVault secrets and the local secret agent    |
-
-For the exact options and defaults, use the CLI help for each command.
+`secret run` resolves values before starting the child, does not use a shell, and does not substitute secrets into argv. Environment, stdin, file-descriptor, and runtime-file delivery have different exposure and compatibility properties. `--agent-required` requires a named profile and fails rather than prompting or falling back to a direct FileVault read. See {doc}`secrets`, {doc}`agent`, and {doc}`security` for operation, deployment, and delivery boundaries.

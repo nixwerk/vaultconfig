@@ -8,7 +8,7 @@ include = ["vaultconfig*"]
 
 [project]
 name = "vaultconfig"
-description = "Secure configuration management library with encryption support for Python"
+description = "Manage local application configuration and separate application secrets"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

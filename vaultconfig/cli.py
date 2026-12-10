@@ -84,7 +84,7 @@ def _get_config_dir(config_dir: str | None) -> Path:
 @click.group()
 @click.version_option(version=__version__, prog_name="vaultconfig")
 def main() -> None:
-    """VaultConfig - Secure configuration management with encryption support."""
+    """VaultConfig manages local configuration and separate secret storage."""
 
 
 main.add_command(secret_cli)
@@ -290,7 +290,14 @@ def show_command(
 @click.option("--from-file", type=click.Path(exists=True), help="Import from file")
 @click.option("--interactive/--no-interactive", default=True, help="Interactive mode")
 @click.option("--encrypted", "-e", is_flag=True, help="Encrypt this config")
-@click.option("--password", "-p", help="Encryption password")
+@click.option(
+    "--password",
+    "-p",
+    help=(
+        "Encryption password. Prefer the hidden prompt; argv may expose it "
+        "in history and process listings."
+    ),
+)
 def create_command(
     name: str,
     config_dir: str | None,
@@ -307,7 +314,7 @@ def create_command(
     Examples:
         vaultconfig create database --interactive
         vaultconfig create api --encrypted
-        vaultconfig create secrets --encrypted --password "mypass"
+        vaultconfig create secrets --encrypted
     """
     try:
         config_path = _get_config_dir(config_dir)
@@ -1323,7 +1330,14 @@ def _run_command_with_env(command: list[str], env: dict[str, str]) -> None:
     help="Config directory (uses default if not specified)",
 )
 @click.option("--format", "-f", help="Config format")
-@click.option("--password", "-p", help="Encryption password")
+@click.option(
+    "--password",
+    "-p",
+    help=(
+        "Encryption password. Prefer the hidden prompt; argv may expose it "
+        "in history and process listings."
+    ),
+)
 def encrypt_single_command(
     name: str, config_dir: str | None, format: str | None, password: str | None
 ) -> None:
@@ -1333,7 +1347,7 @@ def encrypt_single_command(
 
     Examples:
         vaultconfig encrypt-file database
-        vaultconfig encrypt-file api --password "mypass"
+        vaultconfig encrypt-file api
     """
     try:
         config_path = _get_config_dir(config_dir)
@@ -1437,7 +1451,14 @@ def encrypt_group() -> None:
     help="Config directory (uses default if not specified)",
 )
 @click.option("--format", "-f", help="Config format")
-@click.option("--password", "-p", help="Encryption password")
+@click.option(
+    "--password",
+    "-p",
+    help=(
+        "Encryption password. Prefer the hidden prompt; argv may expose it "
+        "in history and process listings."
+    ),
+)
 def encrypt_set_command(
     config_dir: str | None, format: str | None, password: str | None
 ) -> None:
@@ -1447,7 +1468,7 @@ def encrypt_set_command(
 
     Examples:
         vaultconfig encrypt set
-        vaultconfig encrypt set --password "mypass"
+        vaultconfig encrypt set
     """
     try:
         config_path = _get_config_dir(config_dir)
@@ -1599,7 +1620,14 @@ def encryption() -> None:
     help="Config directory (uses default if not specified)",
 )
 @click.option("--format", "-f", help="Config format")
-@click.option("--password", "-p", help="Encryption password")
+@click.option(
+    "--password",
+    "-p",
+    help=(
+        "Encryption password. Prefer the hidden prompt; argv may expose it "
+        "in history and process listings."
+    ),
+)
 def encrypt_dir_command(
     config_dir: str | None, format: str | None, password: str | None
 ) -> None:
@@ -1609,7 +1637,7 @@ def encrypt_dir_command(
 
     Examples:
         vaultconfig encrypt-dir
-        vaultconfig encrypt-dir --password "mypass"
+        vaultconfig encrypt-dir
     """
     try:
         config_path = _get_config_dir(config_dir)

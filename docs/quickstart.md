@@ -1,94 +1,54 @@
 # Quick start
 
-This guide introduces the configuration API, sensitive-field handling, the CLI, and the
-dedicated secret-storage API. For installation options, see {doc}`installation`.
+VaultConfig has two distinct uses: managing application configuration and storing application secrets. Choose the path you need, then continue to the relevant guide.
 
-## Manage configuration
+## Install
 
-`ConfigManager` reads and writes named configuration files. TOML is the default format
-for the Python API; choose `ini` or `yaml` explicitly when needed. The YAML dependency
-is optional.
-
-```python
-from pathlib import Path
-from vaultconfig import ConfigManager
-
-manager = ConfigManager(config_dir=Path("./app-config"), format="toml")
-manager.add_config(
-    "database",
-    {"host": "localhost", "port": 5432},
-)
-
-entry = manager.get_config("database")
-if entry is not None:
-    print(entry.get("host"))
+```bash
+pip install vaultconfig
 ```
 
-`add_config` creates or updates a named entry. Pass `overwrite=True` when replacing a
-file that exists on disk but is not already loaded. `get_config` returns `None` when the
-named file does not exist. Read failures for an existing file are reported rather than
-treated as a missing configuration.
+## Manage a configuration
 
-## Mark sensitive fields
-
-Values are not classified as sensitive by their names. A schema must mark fields
-explicitly. Marked string values are obscured when saved and revealed through the
-`ConfigEntry` API. This is reversible concealment, not encryption.
-
-```python
-from pathlib import Path
-from vaultconfig import ConfigManager, FieldDef, create_simple_schema
-
-schema = create_simple_schema({"password": FieldDef(str, sensitive=True)})
-manager = ConfigManager(
-    config_dir=Path("./app-config"),
-    format="toml",
-    schema=schema,
-)
-manager.add_config("database", {"password": "provided-at-runtime"})
-
-entry = manager.get_config("database")
-if entry is not None:
-    password = entry.get("password")
-```
-
-For one-off CLI updates, `vaultconfig set --obscure` explicitly obscures the assigned
-value. Do not treat either mechanism as protection from a person who can read the
-configuration file and the package or key.
-
-## Use the CLI
+Create a directory, add a named TOML configuration, and read a value:
 
 ```bash
 vaultconfig init --config-dir ./app-config --format toml
 vaultconfig set --config-dir ./app-config --create database host=localhost port=5432
 vaultconfig get --config-dir ./app-config database host
-vaultconfig show --config-dir ./app-config database
 ```
 
-`vaultconfig init` creates the directory and reports the format used for that
-invocation. It does not persist a format setting or enable encryption. Use
-`create --encrypted` or the `encrypt` commands for configuration-file encryption. See
-{doc}`cli` for command signatures and option differences.
+The same operation through Python uses `ConfigManager`:
 
-## Store application secrets separately
-
-For new application secrets, use `FileVault` or, where an accepted native keyring is
-configured, `KeyringVault`. A file vault must be initialized once and then explicitly
-unlocked:
-
-```python
-from getpass import getpass
-from pathlib import Path
-from vaultconfig.secrets import FileVault
-
-vault = FileVault(Path.home() / ".local/share/example/credentials.vault")
-# Run only for a new vault. Existing vault files are not overwritten.
-vault.initialize(getpass("Choose a vault passphrase: "))
-
-with vault.open(getpass("Unlock the vault: ")) as store:
-    store.set_secret("mail:alice@example.net", "application password")
+```{doctest}
+>>> from tempfile import TemporaryDirectory
+>>> from vaultconfig import ConfigManager
+>>> with TemporaryDirectory() as directory:
+...     manager = ConfigManager(directory, format="toml")
+...     manager.add_config("database", {"host": "localhost", "port": 5432})
+...     entry = manager.get_config("database")
+...     print(entry.get("host"))
+localhost
 ```
 
-The application obtains and supplies the passphrase. VaultConfig does not prompt or read
-password environment variables implicitly for `FileVault`. See {doc}`secrets` for
-recovery, permissions, keyring behavior, and limits.
+Continue to {doc}`configuration` for schemas, obscuring, import/export, nested values, and environment or process use. For whole-configuration encryption, see {doc}`encryption`.
+
+## Store a secret
+
+Initialize a file vault once, then create a named secret:
+
+```bash
+vaultconfig secret init --vault-file ./secrets.vault
+vaultconfig secret create --vault-file ./secrets.vault service/token
+```
+
+The CLI prompts for the vault passphrase and secret value without echoing them. Do not put either value in the command. Initialization refuses to overwrite an existing vault. For Python applications, `FileVault` receives its passphrase from the caller and does not prompt implicitly.
+
+Continue to {doc}`secrets` to choose FileVault or KeyringVault, manage profiles, inspect a vault, change a passphrase, and plan for backup or recovery. Operators who need a local agent or process secret delivery can read {doc}`agent`.
+
+## Next steps
+
+- {doc}`configuration` for configuration formats and schemas
+- {doc}`encryption` for complete configuration files
+- {doc}`secrets` for individual credentials and tokens
+- {doc}`cli` for exact command options
