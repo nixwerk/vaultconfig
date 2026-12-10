@@ -70,7 +70,7 @@ def example_valid_config():
                 # Manually validate with schema
                 validated_data = schema.validate(db_section)
 
-                print("✓ Successfully loaded 'valid_database' configuration")
+                print("[OK] Successfully loaded 'valid_database' configuration")
                 print("\nConfiguration values:")
                 print(f"  Host:         {validated_data['host']}")
                 print(f"  Port:         {validated_data['port']}")
@@ -83,14 +83,14 @@ def example_valid_config():
                 for key, value in validated_data.items():
                     print(f"  {key}: {value}")
             else:
-                print("✗ No 'database' section found in configuration")
+                print("[ERROR] No 'database' section found in configuration")
         else:
-            print("✗ Configuration 'valid_database' not found")
+            print("[ERROR] Configuration 'valid_database' not found")
 
     except SchemaValidationError as e:
-        print(f"✗ Validation error: {e}")
+        print(f"[ERROR] Validation error: {e}")
     except (VaultConfigError, OSError, UnicodeError) as e:
-        print(f"✗ Error loading configuration: {e}")
+        print(f"[ERROR] Error loading configuration: {e}")
 
 
 def example_invalid_config():
@@ -123,24 +123,26 @@ def example_invalid_config():
                 # Try to validate with schema - this should fail
                 try:
                     validated_data = schema.validate(db_section)
-                    print("✗ Configuration loaded (should have failed validation)")
+                    print(
+                        "[ERROR] Configuration loaded (should have failed validation)"
+                    )
                     print("Configuration values:")
                     for key, value in validated_data.items():
                         print(f"  {key}: {value}")
                 except ValidationError as e:
-                    print("✓ Validation correctly detected errors:")
+                    print("[OK] Validation correctly detected errors:")
                     # Extract error messages
                     for error in e.errors():
                         field = error["loc"][0] if error["loc"] else "unknown"
                         msg = error["msg"]
                         print(f"  - Field '{field}': {msg}")
             else:
-                print("✗ No 'database' section found in configuration")
+                print("[ERROR] No 'database' section found in configuration")
         else:
             print("Configuration 'invalid_database' not found")
 
     except SchemaValidationError as e:
-        print("✓ Validation correctly detected errors:")
+        print("[OK] Validation correctly detected errors:")
         print(f"  {e}")
     except (VaultConfigError, OSError, UnicodeError) as e:
         print(f"Error: {e}")
@@ -166,7 +168,7 @@ def example_obscured_password():
         config = manager.get_config("obscured_database")
 
         if config:
-            print("✓ Successfully loaded 'obscured_database' configuration")
+            print("[OK] Successfully loaded 'obscured_database' configuration")
 
             # Get the database section
             db_section = config.get("database", {})
@@ -200,12 +202,12 @@ def example_obscured_password():
                 print(f"  Revealed:  {revealed_again}")
                 print(f"  Match:     {new_password == revealed_again}")
             else:
-                print("✗ No 'database' section found in configuration")
+                print("[ERROR] No 'database' section found in configuration")
         else:
-            print("✗ Configuration 'obscured_database' not found")
+            print("[ERROR] Configuration 'obscured_database' not found")
 
     except (VaultConfigError, OSError, UnicodeError) as e:
-        print(f"✗ Error: {e}")
+        print(f"[ERROR] Error: {e}")
 
 
 def main():

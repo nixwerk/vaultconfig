@@ -244,19 +244,19 @@ def example_different_keys_comparison():
         wrong_reveal = obscurer2.reveal(obscured1)
         print(f"  Key-2 revealed Key-1's password: {wrong_reveal} (WRONG!)")
     except ValueError:
-        print("  ✓ Key-2 cannot reveal Key-1's password (as expected)")
+        print("  [OK] Key-2 cannot reveal Key-1's password (as expected)")
 
     try:
         # Try to reveal password obscured with Key-1 using default key
         wrong_reveal = obscurer3.reveal(obscured1)
         print(f"  Default revealed Key-1's password: {wrong_reveal} (WRONG!)")
     except ValueError:
-        print("  ✓ Default key cannot reveal Key-1's password (as expected)")
+        print("  [OK] Default key cannot reveal Key-1's password (as expected)")
 
     print("\nRevealing with correct keys:")
-    print(f"  Key-1 reveals its own:   {obscurer1.reveal(obscured1)} ✓")
-    print(f"  Key-2 reveals its own:   {obscurer2.reveal(obscured2)} ✓")
-    print(f"  Default reveals its own: {obscurer3.reveal(obscured3)} ✓")
+    print(f"  Key-1 reveals its own:   {obscurer1.reveal(obscured1)} [OK]")
+    print(f"  Key-2 reveals its own:   {obscurer2.reveal(obscured2)} [OK]")
+    print(f"  Default reveals its own: {obscurer3.reveal(obscured3)} [OK]")
 
 
 def main():

@@ -75,12 +75,12 @@ def example_multi_environment():
         }
 
         manager.add_config("environments", env_config, obscure_passwords=False)
-        print("✓ Created environments.yaml\n")
+        print("[OK] Created environments.yaml\n")
 
     # Load and display
     config = manager.get_config("environments")
     if config:
-        print("✓ Successfully loaded environments configuration\n")
+        print("[OK] Successfully loaded environments configuration\n")
 
         all_envs = config.get_all()
         for env_name in ["development", "staging", "production"]:
@@ -148,12 +148,12 @@ def example_application_config():
         }
 
         manager.add_config("app_config", app_config, obscure_passwords=False)
-        print("✓ Created app_config.yaml\n")
+        print("[OK] Created app_config.yaml\n")
 
     # Load and display
     config = manager.get_config("app_config")
     if config:
-        print("✓ Successfully loaded application configuration\n")
+        print("[OK] Successfully loaded application configuration\n")
 
         # Display configuration
         app_info = config.get_all().get("app", {})
@@ -169,7 +169,7 @@ def example_application_config():
         features = config.get_all().get("features", {})
         print("Feature Flags:")
         for feature, enabled in features.items():
-            status = "✓ enabled" if enabled else "✗ disabled"
+            status = "[OK] enabled" if enabled else "[ERROR] disabled"
             print(f"  {feature}: {status}")
 
 
@@ -280,9 +280,9 @@ def example_practical_usage():
             conn_str = f"postgresql://{db['host']}:{db['port']}/{db['name']}"
             print(f"  Database: {conn_str}")
 
-            print("\n✓ Configuration loaded successfully!")
+            print("\n[OK] Configuration loaded successfully!")
         else:
-            print(f"✗ Environment '{current_env}' not found in configuration")
+            print(f"[ERROR] Environment '{current_env}' not found in configuration")
 
 
 def main():

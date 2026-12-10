@@ -41,7 +41,7 @@ def example_ssh_config():
     config = manager.get_config("hosts_config")
 
     if config:
-        print("✓ Successfully loaded 'hosts_config.ini'\n")
+        print("[OK] Successfully loaded 'hosts_config.ini'\n")
 
         all_data = config.get_all()
 
@@ -114,7 +114,7 @@ def example_ssh_config():
         print(f"  ServerAliveInterval: {interval} (from DEFAULT)")
         print(f"  Compression: {topsecret.get('Compression')} (from DEFAULT)")
     else:
-        print("✗ Configuration 'hosts_config' not found")
+        print("[ERROR] Configuration 'hosts_config' not found")
 
 
 def example_multi_environment():
@@ -157,7 +157,7 @@ def example_multi_environment():
     }
 
     manager.add_config("environments", env_config, obscure_passwords=False)
-    print("✓ Created environments.ini\n")
+    print("[OK] Created environments.ini\n")
 
     # Load and display
     config = manager.get_config("environments")
@@ -197,7 +197,7 @@ def example_practical_use():
     # Load hosts config
     config = manager.get_config("hosts_config")
     if not config:
-        print("✗ hosts_config not found")
+        print("[ERROR] hosts_config not found")
         return
 
     all_data = config.get_all()

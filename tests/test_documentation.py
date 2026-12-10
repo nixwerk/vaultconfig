@@ -180,6 +180,7 @@ def test_example_scripts_linked_from_readme_run(tmp_path: Path) -> None:
     environment = os.environ.copy()
     python_path = [str(_REPO_ROOT), environment.get("PYTHONPATH", "")]
     environment["PYTHONPATH"] = os.pathsep.join(filter(None, python_path))
+    environment["PYTHONIOENCODING"] = "cp1252"
 
     for relative_script in scripts:
         is_yaml_script = relative_script.startswith("examples/yaml_config/")

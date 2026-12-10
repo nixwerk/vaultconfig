@@ -61,7 +61,7 @@ def example_valid_config():
         config = manager.get_config("valid_database")
 
         if config:
-            print("✓ Successfully loaded 'valid_database' configuration")
+            print("[OK] Successfully loaded 'valid_database' configuration")
             print("\nConfiguration values:")
             print(f"  Host:         {config.get('host')}")
             print(f"  Port:         {config.get('port')}")
@@ -78,12 +78,12 @@ def example_valid_config():
             for key, value in all_values.items():
                 print(f"  {key}: {value}")
         else:
-            print("✗ Configuration 'valid_database' not found")
+            print("[ERROR] Configuration 'valid_database' not found")
 
     except SchemaValidationError as e:
-        print(f"✗ Validation error: {e}")
+        print(f"[ERROR] Validation error: {e}")
     except (OSError, ValueError, VaultConfigError) as e:
-        print(f"✗ Error loading configuration: {e}")
+        print(f"[ERROR] Error loading configuration: {e}")
 
 
 def example_invalid_config():
@@ -109,7 +109,7 @@ def example_invalid_config():
         config = manager_no_schema.get_config("invalid_database")
 
         if config:
-            print("✓ Loaded 'invalid_database' configuration (without validation)")
+            print("[OK] Loaded 'invalid_database' configuration (without validation)")
             print("\nRaw configuration values:")
             raw_data = config.get_all()
             for key, value in raw_data.items():
@@ -119,9 +119,9 @@ def example_invalid_config():
             print("\nAttempting schema validation...")
             try:
                 schema.validate(raw_data)
-                print("✗ Validation passed (should have failed!)")
+                print("[ERROR] Validation passed (should have failed!)")
             except SchemaValidationError as e:
-                print("✓ Validation correctly detected errors:")
+                print("[OK] Validation correctly detected errors:")
                 # Parse the validation error
                 if "validation error" in str(e):
                     print(f"  {e}")
@@ -129,7 +129,7 @@ def example_invalid_config():
             print("Configuration 'invalid_database' not found")
 
     except SchemaValidationError as e:
-        print("✓ Validation correctly detected errors:")
+        print("[OK] Validation correctly detected errors:")
         print(f"  {e}")
     except (OSError, ValueError, VaultConfigError) as e:
         print(f"Error: {e}")
@@ -158,7 +158,7 @@ def example_obscured_password():
         config = manager.get_config("obscured_database")
 
         if config:
-            print("✓ Successfully loaded 'obscured_database' configuration")
+            print("[OK] Successfully loaded 'obscured_database' configuration")
             print("\nRaw configuration (passwords obscured):")
             raw_values = config.get_all(reveal_secrets=False)
             for key, value in raw_values.items():
@@ -183,10 +183,10 @@ def example_obscured_password():
             print(f"  Revealed:  {revealed_again}")
             print(f"  Match:     {new_password == revealed_again}")
         else:
-            print("✗ Configuration 'obscured_database' not found")
+            print("[ERROR] Configuration 'obscured_database' not found")
 
     except (OSError, ValueError, VaultConfigError) as e:
-        print(f"✗ Error: {e}")
+        print(f"[ERROR] Error: {e}")
 
 
 def example_nested_config():
@@ -206,7 +206,7 @@ def example_nested_config():
         config = manager.get_config("nested_config")
 
         if config:
-            print("✓ Successfully loaded 'nested_config' configuration")
+            print("[OK] Successfully loaded 'nested_config' configuration")
             print("\nFull configuration structure:")
             all_values = config.get_all()
 
@@ -228,9 +228,9 @@ def example_nested_config():
             rpm = config.get("api.rate_limit.requests_per_minute")
             print(f"  api.rate_limit.requests_per_minute: {rpm}")
         else:
-            print("✗ Configuration 'nested_config' not found")
+            print("[ERROR] Configuration 'nested_config' not found")
     except (OSError, ValueError, VaultConfigError) as e:
-        print(f"✗ Error: {e}")
+        print(f"[ERROR] Error: {e}")
 
 
 def main():
