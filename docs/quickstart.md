@@ -1,6 +1,7 @@
 # Quick start
 
-VaultConfig has two distinct uses: managing application configuration and storing application secrets. Choose the path you need, then continue to the relevant guide.
+VaultConfig has two distinct uses: managing application configuration and storing
+application secrets. Choose the path you need, then continue to the relevant guide.
 
 ## Install
 
@@ -18,6 +19,9 @@ vaultconfig set --config-dir ./app-config --create database host=localhost port=
 vaultconfig get --config-dir ./app-config database host
 ```
 
+The `get` command prints `localhost`; the created configuration is
+`./app-config/database.toml`.
+
 The same operation through Python uses `ConfigManager`:
 
 ```{doctest}
@@ -31,20 +35,33 @@ The same operation through Python uses `ConfigManager`:
 localhost
 ```
 
-Continue to {doc}`configuration` for schemas, obscuring, import/export, nested values, and environment or process use. For whole-configuration encryption, see {doc}`encryption`.
+Continue to {doc}`configuration` for schemas, obscuring, import/export, nested values,
+and environment or process use. For whole-configuration encryption, see
+{doc}`encryption`.
 
 ## Store a secret
 
 Initialize a file vault once, then create a named secret:
 
 ```bash
-vaultconfig secret init --vault-file ./secrets.vault
+vaultconfig secret init --vault-file ./secrets.vault --min-passphrase-length 16
 vaultconfig secret create --vault-file ./secrets.vault service/token
+vaultconfig secret get --vault-file ./secrets.vault service/token
 ```
 
-The CLI prompts for the vault passphrase and secret value without echoing them. Do not put either value in the command. Initialization refuses to overwrite an existing vault. For Python applications, `FileVault` receives its passphrase from the caller and does not prompt implicitly.
+The CLI prompts for the vault passphrase and secret value without echoing them. Do not
+put either value in the command. Initialization refuses to overwrite an existing vault.
+For Python applications, `FileVault` receives its passphrase from the caller and does
+not prompt implicitly.
 
-Continue to {doc}`secrets` to choose FileVault or KeyringVault, manage profiles, inspect a vault, change a passphrase, and plan for backup or recovery. Operators who need a local agent or process secret delivery can read {doc}`agent`.
+The new passphrase minimum defaults to 12 characters. The option applies to the new
+passphrase and is not stored in the vault. Repeat it with `secret passwd` to enforce the
+same non-default policy later. The final command reports presence without disclosing the
+value. See {doc}`secrets` and {doc}`security`.
+
+Continue to {doc}`secrets` to choose FileVault or KeyringVault, manage profiles, inspect
+a vault, change a passphrase, and plan for backup or recovery. Operators who need a
+local agent or process secret delivery can read {doc}`agent`.
 
 ## Next steps
 

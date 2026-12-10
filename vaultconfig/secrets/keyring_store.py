@@ -32,7 +32,11 @@ class _KeyringUnavailable(SecretStoreUnavailableError):
 
 
 class KeyringVault:
-    """Store opaque string secrets in an explicitly accepted OS keyring."""
+    """Store strings in an accepted OS keyring under the given service name.
+
+    ``probe`` reports availability without retrieving a secret. Plaintext and
+    composite fallback backends are rejected; OS session policy governs access.
+    """
 
     __slots__ = ("service",)
 

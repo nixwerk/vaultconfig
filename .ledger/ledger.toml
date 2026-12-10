@@ -32,3 +32,10 @@ root = "../ledger"
 
 [ledgers.reviewledger.mounts.cache]
 storage = "cache"
+
+[ledgers.verdictledger.mounts.data]
+storage = "external"
+root = "../ledger"
+
+[ledgers.verdictledger.mounts.cache]
+storage = "cache"

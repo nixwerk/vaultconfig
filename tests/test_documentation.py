@@ -137,7 +137,11 @@ def _lines_without_fenced_code(text: str) -> list[str]:
 
 
 def test_handwritten_markdown_has_one_title_and_nonempty_sections() -> None:
-    generated = {_REPO_ROOT / "docs/architecture.md", _REPO_ROOT / "docs/changelog.md"}
+    generated = {
+        _REPO_ROOT / "docs/architecture.md",
+        _REPO_ROOT / "docs/changelog.md",
+        _REPO_ROOT / "docs/cli-reference.md",
+    }
     for source in _markdown_files():
         if source in generated:
             continue
@@ -288,3 +292,44 @@ def test_quickstart_secret_cli_example_uses_hidden_prompts(tmp_path: Path) -> No
     )
     assert created.exit_code == 0, created.output
     assert secret_value not in created.output
+
+
+def test_generated_cli_reference_is_current() -> None:
+    result = subprocess.run(
+        [sys.executable, "docs/generate_cli_reference.py", "--check"],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_passphrase_policy_documentation_matches_public_default() -> None:
+    guide = (_REPO_ROOT / "docs/secrets.md").read_text(encoding="utf-8")
+    reference = (_REPO_ROOT / "docs/cli-reference.md").read_text(encoding="utf-8")
+    assert "--min-passphrase-length" in guide and "--min-passphrase-length" in reference
+    assert (
+        f"at least {vaultconfig.secrets.DEFAULT_MIN_PASSPHRASE_LENGTH} "
+        "characters by default" in guide
+    )
+
+
+def test_quickstart_custom_passphrase_policy(tmp_path: Path) -> None:
+    runner = CliRunner()
+    path = tmp_path / "secrets.vault"
+    phrase = "abcdefghij"
+    value = "private-token"
+    initialized = runner.invoke(
+        main,
+        ["secret", "init", "--vault-file", str(path), "--min-passphrase-length", "10"],
+        input=f"{phrase}\n{phrase}\n",
+    )
+    assert initialized.exit_code == 0, initialized.output
+    created = runner.invoke(
+        main,
+        ["secret", "create", "service/token", "--vault-file", str(path)],
+        input=f"{phrase}\n{value}\n",
+    )
+    assert created.exit_code == 0, created.output
+    assert phrase not in initialized.output + created.output
+    assert value not in created.output

@@ -24,6 +24,7 @@ from vaultconfig.agent.runtime import (
     runtime_directory_is_volatile,
 )
 from vaultconfig.secrets import (
+    DEFAULT_MIN_PASSPHRASE_LENGTH,
     CreateOnlySecretStore,
     FileVault,
     ListableSecretStore,
@@ -49,6 +50,29 @@ def _vault_options(function: Callable[..., Any]) -> Callable[..., Any]:
     )(function)
     function = click.option("--vault", "vault_name", default=None)(function)
     return function
+
+
+def _new_passphrase_policy_option(function: Callable[..., Any]) -> Callable[..., Any]:
+    return click.option(
+        "--min-passphrase-length",
+        type=click.IntRange(min=1),
+        default=DEFAULT_MIN_PASSPHRASE_LENGTH,
+        show_default=True,
+        metavar="INTEGER",
+        help=(
+            "Minimum number of characters required for the new vault passphrase. "
+            "This policy is not stored in the vault."
+        ),
+    )(function)
+
+
+def _file_vault_with_passphrase_policy(path: Path, minimum: int) -> FileVault:
+    try:
+        return FileVault(path, min_passphrase_length=minimum)
+    except (TypeError, ValueError) as error:
+        raise click.BadParameter(
+            str(error), param_hint="--min-passphrase-length"
+        ) from None
 
 
 @click.group(name="secret")
@@ -382,17 +406,20 @@ def _open_store(path: Path, passphrase: str) -> Iterator[CreateOnlySecretStore]:
 
 @secret_cli.command("init")
 @_vault_options
+@_new_passphrase_policy_option
 @click.pass_context
 def init_secret(
     ctx: click.Context,
     vault_name: str | None,
     vault_file: Path | None,
     config_dir: Path | None,
+    min_passphrase_length: int,
 ) -> None:
     """Initialize an empty encrypted vault."""
     try:
         path = _resolve_path(ctx, vault_name, vault_file, config_dir)
-        FileVault(path).initialize(_prompt_passphrase(confirm=True))
+        vault = _file_vault_with_passphrase_policy(path, min_passphrase_length)
+        vault.initialize(_prompt_passphrase(confirm=True))
     except (VaultProfileError, VaultError) as error:
         raise _error(error) from None
     click.echo("Vault initialized.")
@@ -762,19 +789,20 @@ def inspect_vault(
 
 @secret_cli.command("passwd")
 @_vault_options
+@_new_passphrase_policy_option
 @click.pass_context
 def change_vault_passphrase(
     ctx: click.Context,
     vault_name: str | None,
     vault_file: Path | None,
     config_dir: Path | None,
+    min_passphrase_length: int,
 ) -> None:
     """Change the encrypted vault passphrase."""
     try:
         path = _resolve_path(ctx, vault_name, vault_file, config_dir)
-        FileVault(path).change_passphrase(
-            _prompt_passphrase(), _prompt_passphrase(confirm=True)
-        )
+        vault = _file_vault_with_passphrase_policy(path, min_passphrase_length)
+        vault.change_passphrase(_prompt_passphrase(), _prompt_passphrase(confirm=True))
     except (VaultProfileError, VaultError) as error:
         raise _error(error) from None
     click.echo("Vault passphrase changed.")

@@ -32,6 +32,19 @@ from .fileio import (
 
 
 class FileVault:
+    """Encrypted file-backed secret storage at ``path``.
+
+    ``min_passphrase_length`` defaults to 12 characters and is a caller-side
+    rule, not vault metadata. It applies to initialization and passphrase
+    changes, not opening existing vaults. All passphrases have an independent
+    maximum of 4096 UTF-8 bytes and are used without Unicode normalization.
+    The caller supplies passphrases; this API never prompts.
+
+    File access checks path and permission safety. VaultError subclasses report
+    unsafe paths, format, unlock and concurrency failures; invalid policy
+    settings raise TypeError or ValueError.
+    """
+
     def __init__(
         self,
         path: str | Path,
@@ -57,6 +70,10 @@ class FileVault:
         return f"FileVault(path={str(self.path)!r})"
 
     def initialize(self, passphrase: str) -> None:
+        """Create an empty vault, enforcing the new-passphrase policy.
+
+        Refuse to overwrite an existing vault.
+        """
         password_bytes = encode_passphrase(
             passphrase,
             require_strength=True,
@@ -69,6 +86,7 @@ class FileVault:
             write_vault_file(self.path, data, overwrite=False)
 
     def inspect(self) -> FileVaultInfo:
+        """Return validated, non-secret envelope metadata without unlocking."""
         try:
             data = read_vault_file(self.path)
         except FileNotFoundError:
@@ -84,6 +102,10 @@ class FileVault:
 
     @contextmanager
     def open(self, passphrase: str) -> Iterator[CreateOnlySecretStore]:
+        """Unlock a context-managed store without enforcing a new minimum.
+
+        The store is closed on exit; existing short passphrases remain usable.
+        """
         password_bytes = encode_passphrase(
             passphrase,
             require_strength=False,
@@ -108,6 +130,7 @@ class FileVault:
             store.close()
 
     def change_passphrase(self, old_passphrase: str, new_passphrase: str) -> None:
+        """Re-encrypt using a policy-checked new passphrase after unlocking."""
         new_password = encode_passphrase(
             new_passphrase,
             require_strength=True,

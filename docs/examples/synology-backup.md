@@ -1,17 +1,20 @@
 # Synology DSM backup deployment
 
-This is a deployment pattern, not a claim that VaultConfig has been tested on every DSM version or Synology model. Verify permissions, mount behavior, scheduler environment, and executable paths on the target NAS.
+This is a deployment pattern, not a claim that VaultConfig has been tested on every DSM
+version or Synology model. Verify permissions, mount behavior, scheduler environment,
+and executable paths on the target NAS.
 
 ## Separate OS accounts and vault path
 
-Run backup jobs as a dedicated account such as `backupsvc`. Keep the backup vault, profile, and agent runtime inaccessible to coding tools running under another account.
+Run backup jobs as a dedicated account such as `backupsvc`. Keep the backup vault,
+profile, and agent runtime inaccessible to coding tools running under another account.
 
-| Resource | `backupsvc` | `pisvc` |
-|---|---|---|
-| Backup vault and profile | Read/write | None |
-| Agent runtime and socket | Read/write | None |
-| Backup credentials | Required access | None unless explicitly needed |
-| Coding projects | None unless explicitly needed | Read/write |
+| Resource                 | `backupsvc`                   | `pisvc`                       |
+| ------------------------ | ----------------------------- | ----------------------------- |
+| Backup vault and profile | Read/write                    | None                          |
+| Agent runtime and socket | Read/write                    | None                          |
+| Backup credentials       | Required access               | None unless explicitly needed |
+| Coding projects          | None unless explicitly needed | Read/write                    |
 
 As `backupsvc`, create a protected vault at the selected shared-folder path:
 
@@ -28,21 +31,29 @@ path = "/volume1/private/vaultconfig/backup.vault"
 agent = true
 ```
 
-Use a directory owned by `backupsvc` with private permissions. Keep the encrypted backup separate from its passphrase. See {doc}`../secrets` for FileVault backup and recovery limits.
+Use a directory owned by `backupsvc` with private permissions. Keep the encrypted backup
+separate from its passphrase. See {doc}`../secrets` for FileVault backup and recovery
+limits.
 
 ## Choose and verify the runtime path
 
-Choose a runtime directory available to `backupsvc` at boot and in scheduler tasks. For example:
+Choose a runtime directory available to `backupsvc` at boot and in scheduler tasks. For
+example:
 
 ```sh
 export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
 ```
 
-Do not assume `/tmp` is volatile on the installed DSM release. Verify ownership, mode `0700`, symlinks, and the actual mount. `--require-volatile-runtime` is Linux-specific and accepts only a runtime mount verified as `tmpfs` or `ramfs`. See {doc}`../security` for runtime-file limits.
+Do not assume `/tmp` is volatile on the installed DSM release. Verify ownership, mode
+`0700`, symlinks, and the actual mount. `--require-volatile-runtime` is Linux-specific
+and accepts only a runtime mount verified as `tmpfs` or `ramfs`. See {doc}`../security`
+for runtime-file limits.
 
 ## Start locked at boot, unlock manually
 
-Install VaultConfig and the backup clients in that account's virtual environment. Configure DSM Task Scheduler to run this wrapper as `backupsvc`, using the installed virtual environment path:
+Install VaultConfig and the backup clients in that account's virtual environment.
+Configure DSM Task Scheduler to run this wrapper as `backupsvc`, using the installed
+virtual environment path:
 
 ```sh
 #!/bin/sh
@@ -51,7 +62,9 @@ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
 exec /path/to/backupsvc/venv/bin/vaultconfig agent start --background
 ```
 
-The agent starts locked. Do not unlock it from the boot task or retrieve a passphrase from a script, argument, or environment variable. After each reboot, connect as `backupsvc` and unlock manually using the same runtime directory:
+The agent starts locked. Do not unlock it from the boot task or retrieve a passphrase
+from a script, argument, or environment variable. After each reboot, connect as
+`backupsvc` and unlock manually using the same runtime directory:
 
 ```sh
 export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
@@ -59,11 +72,14 @@ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
 /path/to/backupsvc/venv/bin/vaultconfig agent unlock backup
 ```
 
-The prompt does not echo the passphrase. Jobs that use `--agent-required` fail while the agent is unavailable or locked. See {doc}`../agent` for lifecycle and same-user boundaries.
+The prompt does not echo the passphrase. Jobs that use `--agent-required` fail while the
+agent is unavailable or locked. See {doc}`../agent` for lifecycle and same-user
+boundaries.
 
 ## DSM scheduled jobs
 
-Run each task as `backupsvc` and use the same runtime directory, profile, and virtual environment.
+Run each task as `backupsvc` and use the same runtime directory, profile, and virtual
+environment.
 
 For IMAP synchronization, configure `mbsync` to request the value explicitly:
 
@@ -91,7 +107,8 @@ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
     /path/to/github-backup --output /volume1/backup/github
 ```
 
-For an exporter that requires a token-file path, use a runtime file only after verifying the volatile mount:
+For an exporter that requires a token-file path, use a runtime file only after verifying
+the volatile mount:
 
 ```sh
 export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
@@ -102,7 +119,8 @@ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
     /path/to/chatgpt-exporter
 ```
 
-The exporter must read `CHATGPT_TOKEN_FILE`. Secret-channel exposure and runtime-file limitations are covered in {doc}`../security`.
+The exporter must read `CHATGPT_TOKEN_FILE`. Secret-channel exposure and runtime-file
+limitations are covered in {doc}`../security`.
 
 ## Smoke test and restore check
 
@@ -111,10 +129,13 @@ On the target NAS, verify that:
 - The boot task runs as `backupsvc` and leaves the agent locked.
 - Startup, manual unlock, and every scheduled task use the same runtime directory.
 - Agent status reports locked after reboot; manual unlock works.
-- A job with `--agent-required` fails while locked, succeeds after unlock, and fails again after `agent lock`.
-- The selected runtime mount passes `--require-volatile-runtime` before any job depends on it.
+- A job with `--agent-required` fails while locked, succeeds after unlock, and fails
+  again after `agent lock`.
+- The selected runtime mount passes `--require-volatile-runtime` before any job depends
+  on it.
 
-Test a backup using a separate restore copy, not the live vault. Run this as `backupsvc` and enter the passphrase at the prompt:
+Test a backup using a separate restore copy, not the live vault. Run this as `backupsvc`
+and enter the passphrase at the prompt:
 
 ```sh
 restore_dir=/volume1/private/vaultconfig/restore-check
@@ -127,4 +148,6 @@ rm -f "$restore_dir/backup.vault"
 rmdir "$restore_dir"
 ```
 
-The `get` command reports presence without printing the secret. Record the DSM model, DSM version, Python environment, runtime mount, and results; do not treat these checks as completed until performed on the target device.
+The `get` command reports presence without printing the secret. Record the DSM model,
+DSM version, Python environment, runtime mount, and results; do not treat these checks
+as completed until performed on the target device.

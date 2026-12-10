@@ -261,3 +261,90 @@ def test_passwd_changes_file_vault_passphrase(tmp_path: Path) -> None:
     assert new_passphrase not in result.output
     with FileVault(path).open(new_passphrase) as store:
         assert store.get_secret("token") == "old-value"
+
+
+@pytest.mark.parametrize("command", ["init", "passwd"])
+def test_passphrase_policy_help(command: str) -> None:
+    result = CliRunner().invoke(main, ["secret", command, "--help"])
+    assert result.exit_code == 0
+    assert "--min-passphrase-length" in result.output
+    assert "12" in result.output
+
+
+@pytest.mark.parametrize(
+    "minimum,length,success",
+    [
+        (None, 11, False),
+        (10, 9, False),
+        (10, 10, True),
+        (20, 19, False),
+        (20, 20, True),
+    ],
+)
+def test_init_passphrase_policy(
+    tmp_path: Path, minimum: int | None, length: int, success: bool
+) -> None:
+    path = tmp_path / "vault.vault"
+    phrase = "x" * length
+    args = ["secret", "init", "--vault-file", str(path)]
+    if minimum is not None:
+        args += ["--min-passphrase-length", str(minimum)]
+    result = CliRunner().invoke(main, args, input=f"{phrase}\n{phrase}\n")
+    assert (result.exit_code == 0) == success, result.output
+    assert phrase not in result.output
+    assert path.exists() == success
+    if success:
+        with FileVault(path).open(phrase):
+            pass
+    else:
+        assert f"at least {minimum or 12} characters" in result.output
+
+
+@pytest.mark.parametrize("command", ["init", "passwd"])
+@pytest.mark.parametrize("minimum", ["0", "-1", "4097"])
+def test_invalid_policy_before_prompt(
+    tmp_path: Path, command: str, minimum: str
+) -> None:
+    path = tmp_path / "vault.vault"
+    result = CliRunner().invoke(
+        main,
+        [
+            "secret",
+            command,
+            "--vault-file",
+            str(path),
+            "--min-passphrase-length",
+            minimum,
+        ],
+    )
+    assert result.exit_code == 2
+    assert "--min-passphrase-length" in result.output
+    assert "Vault passphrase" not in result.output
+    assert not path.exists()
+
+
+def test_passwd_policy_and_non_persistence(tmp_path: Path) -> None:
+    path = tmp_path / "vault.vault"
+    old = "abcdefghij"
+    new = "klmnopqrst"
+    FileVault(path, min_passphrase_length=10).initialize(old)
+    runner = CliRunner()
+    args = ["secret", "passwd", "--vault-file", str(path)]
+    failed = runner.invoke(main, args, input=f"{old}\n{new}\n{new}\n")
+    assert failed.exit_code != 0
+    assert "at least 12 characters" in failed.output
+    assert old not in failed.output and new not in failed.output
+    with FileVault(path).open(old):
+        pass
+    changed = runner.invoke(
+        main, args + ["--min-passphrase-length", "10"], input=f"{old}\n{new}\n{new}\n"
+    )
+    assert changed.exit_code == 0, changed.output
+    assert old not in changed.output and new not in changed.output
+    with FileVault(path).open(new):
+        pass
+    from vaultconfig.secrets import VaultError
+
+    with pytest.raises(VaultError):
+        with FileVault(path).open(old):
+            pass
