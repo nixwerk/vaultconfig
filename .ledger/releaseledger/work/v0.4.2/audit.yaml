@@ -1,0 +1,37 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 1
+release_version: v0.4.2
+git_base_ref: v0.4.1
+git_base_sha: fb952514b10dd87775cf0f1c9469542cfd7fd6b1
+git_head_ref: HEAD
+git_head_sha: 300d300c6922c2c27f7473f6601ca33287eab0c9
+git_range: fb952514b10dd87775cf0f1c9469542cfd7fd6b1..300d300c6922c2c27f7473f6601ca33287eab0c9
+commit_count: 1
+rows:
+- sha: 300d300c6922c2c27f7473f6601ca33287eab0c9
+  source_ref: git:300d300c6922c2c27f7473f6601ca33287eab0c9
+  short_sha: 300d300
+  changed_paths:
+  - docs/examples/synology-backup.md
+  - docs/secrets.md
+  - docs/security.md
+  - docs/troubleshooting.md
+  - tests/test_secret_cli.py
+  - tests/test_secrets_file.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secrets/errors.py
+  - vaultconfig/secrets/fileio.py
+  stats:
+    files_changed: 9
+    insertions: 637
+    deletions: 62
+  inspected: false
+  inspected_paths: []
+  observed_behavior: ''
+  public_impact: unknown
+  decision: needs_review
+  stale: false
+  evidence_subject: 'feat: better error message'

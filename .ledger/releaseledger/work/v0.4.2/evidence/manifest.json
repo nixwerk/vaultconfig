@@ -1,0 +1,34 @@
+{
+  "candidate_count": 1,
+  "candidates": [
+    {
+      "additions": 637,
+      "deletions": 62,
+      "patch_file": "300d300c6922c2c27f7473f6601ca33287eab0c9.patch",
+      "patch_sha256": "e999b494f887cf1eee25130b4d307336710e0e0d48f417233e5149577fb6777b",
+      "paths": [
+        "docs/examples/synology-backup.md",
+        "docs/secrets.md",
+        "docs/security.md",
+        "docs/troubleshooting.md",
+        "tests/test_secret_cli.py",
+        "tests/test_secrets_file.py",
+        "vaultconfig/secret_cli.py",
+        "vaultconfig/secrets/errors.py",
+        "vaultconfig/secrets/fileio.py"
+      ],
+      "sha": "300d300c6922c2c27f7473f6601ca33287eab0c9",
+      "short_sha": "300d300",
+      "source_ref": "git:300d300c6922c2c27f7473f6601ca33287eab0c9"
+    }
+  ],
+  "git_base_ref": "fb952514b10dd87775cf0f1c9469542cfd7fd6b1",
+  "git_base_sha": "fb952514b10dd87775cf0f1c9469542cfd7fd6b1",
+  "git_head_ref": "300d300c6922c2c27f7473f6601ca33287eab0c9",
+  "git_head_sha": "300d300c6922c2c27f7473f6601ca33287eab0c9",
+  "git_object_format": "sha1",
+  "include_merges": "nontrivial",
+  "object_type": "git_evidence_manifest",
+  "release_version": "v0.4.2",
+  "schema_version": 1
+}

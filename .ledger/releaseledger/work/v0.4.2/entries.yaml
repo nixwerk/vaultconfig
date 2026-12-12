@@ -1,0 +1,33 @@
+schema: releaseledger.entry-batch.v1
+operation: create
+schema_version: 1
+object_type: release_entry_batch
+release_version: v0.4.2
+git_base_ref: fb952514b10dd87775cf0f1c9469542cfd7fd6b1
+git_base_sha: fb952514b10dd87775cf0f1c9469542cfd7fd6b1
+git_head_ref: 300d300c6922c2c27f7473f6601ca33287eab0c9
+git_head_sha: 300d300c6922c2c27f7473f6601ca33287eab0c9
+git_object_format: sha1
+include_merges: nontrivial
+entries:
+- kind: added
+  summary: ''
+  status: draft
+  source_refs:
+  - git:300d300c6922c2c27f7473f6601ca33287eab0c9
+  paths:
+  - docs/examples/synology-backup.md
+  - docs/secrets.md
+  - docs/security.md
+  - docs/troubleshooting.md
+  - tests/test_secret_cli.py
+  - tests/test_secrets_file.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secrets/errors.py
+  - vaultconfig/secrets/fileio.py
+  sources:
+  - git:300d300c6922c2c27f7473f6601ca33287eab0c9
+  prs: []
+  issues: []
+  contributors:
+  - '@holgern'

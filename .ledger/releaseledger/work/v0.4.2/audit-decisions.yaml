@@ -1,0 +1,20 @@
+rows:
+- sha: 300d300c6922c2c27f7473f6601ca33287eab0c9
+  inspected: true
+  inspected_paths:
+  - docs/examples/synology-backup.md
+  - docs/secrets.md
+  - docs/security.md
+  - docs/troubleshooting.md
+  - tests/test_secret_cli.py
+  - tests/test_secrets_file.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secrets/errors.py
+  - vaultconfig/secrets/fileio.py
+  observed_behavior: 'FileVault reports structured permission details, checks initialization paths before prompting, and documents POSIX path requirements.'
+  public_impact: public
+  decision: accepted
+  target_entry_key: null
+  target_entry_id: null
+  notes: ''
+  stale: false

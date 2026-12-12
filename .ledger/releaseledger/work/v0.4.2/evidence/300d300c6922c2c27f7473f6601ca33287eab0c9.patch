@@ -1,0 +1,982 @@
+ docs/examples/synology-backup.md |  15 ++-
+ docs/secrets.md                  |  17 +++-
+ docs/security.md                 |  13 ++-
+ docs/troubleshooting.md          |  25 ++++-
+ tests/test_secret_cli.py         |  97 +++++++++++++++++++
+ tests/test_secrets_file.py       | 161 ++++++++++++++++++++++++++++--
+ vaultconfig/secret_cli.py        | 141 +++++++++++++++++++++++++++
+ vaultconfig/secrets/errors.py    |  26 ++++-
+ vaultconfig/secrets/fileio.py    | 204 +++++++++++++++++++++++++++++++++------
+ 9 files changed, 637 insertions(+), 62 deletions(-)
+
+diff --git a/docs/examples/synology-backup.md b/docs/examples/synology-backup.md
+index e3f0bb7..3af5ef4 100644
+--- a/docs/examples/synology-backup.md
++++ b/docs/examples/synology-backup.md
+@@ -16,12 +16,21 @@ profile, and agent runtime inaccessible to coding tools running under another ac
+ | Backup credentials       | Required access               | None unless explicitly needed |
+ | Coding projects          | None unless explicitly needed | Read/write                    |
+ 
+-As `backupsvc`, create a protected vault at the selected shared-folder path:
++As `backupsvc`, initialize the vault in a dedicated path whose complete ancestor chain
++has been checked against FileVault's POSIX policy. The path below is illustrative only;
++a private `0700` child does not make a writable ancestor safe.
+ 
+ ```bash
+ vaultconfig secret init --vault-file /volume1/private/vaultconfig/backup.vault
+ ```
+ 
++Before initialization, verify the POSIX mode of every component in the selected path.
++FileVault rejects a non-sticky ancestor that is group- or world-writable. DSM ACL
++restrictions do not override this check because VaultConfig does not evaluate DSM ACLs.
++Do not change permissions on a shared system directory without understanding its other
++users and services. Prefer a genuinely private home or dedicated location for
++`backupsvc`, then verify the actual path and modes on the target DSM device.
++
+ Add a metadata-only profile to `~/.config/vaultconfig/vaults.toml`:
+ 
+ ```toml
+@@ -31,10 +40,6 @@ path = "/volume1/private/vaultconfig/backup.vault"
+ agent = true
+ ```
+ 
+-Use a directory owned by `backupsvc` with private permissions. Keep the encrypted backup
+-separate from its passphrase. See {doc}`../secrets` for FileVault backup and recovery
+-limits.
+-
+ ## Choose and verify the runtime path
+ 
+ Choose a runtime directory available to `backupsvc` at boot and in scheduler tasks. For
+diff --git a/docs/secrets.md b/docs/secrets.md
+index 139405e..e21a4d3 100644
+--- a/docs/secrets.md
++++ b/docs/secrets.md
+@@ -137,11 +137,18 @@ with plaintext limited to approximately 12 MiB. File-vault format, permission, c
+ and unlock errors use `VaultError` subclasses. A missing value is distinct from a
+ backend failure: unavailable keyring operations raise `SecretStoreUnavailableError`.
+ 
+-On POSIX, FileVault requires a user-owned private directory and owner-only vault and
+-lock files. It rejects unsafe paths and permissions. Its Windows backend does not audit
+-or change access-control lists, so use a directory protected by the current user's
+-Windows permissions. Two unlocked sessions cannot silently overwrite one another; a
+-stale session receives `VaultConflictError` after another session commits an update.
++On POSIX, FileVault requires the vault's containing directory to be owned by the current
++user with mode `0700`. Ancestor directories must not be group- or world-writable unless
++they have the sticky bit. Vault files and lock files must be regular files owned by the
++current user with mode `0600`. Symlinked path components are rejected. Permission
++failures are `VaultPermissionError` instances, which expose a stable reason and
++applicable path, mode, owner UID, and expected mode metadata while remaining
++`VaultError` subclasses.
++
++The Windows backend does not audit or change access-control lists, so use a directory
++protected by the current user's Windows permissions. Two unlocked sessions cannot
++silently overwrite one another; a stale session receives `VaultConflictError` after
++another session commits an update.
+ 
+ ## Use the local agent
+ 
+diff --git a/docs/security.md b/docs/security.md
+index f74cb9f..4ba5f36 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -82,10 +82,15 @@ lost FileVault passphrase and lost OS keyring data have no VaultConfig recovery
+ ## Filesystem behavior and concurrency
+ 
+ On POSIX, configuration writes use private temporary files with mode `0600` and atomic
+-replacement. FileVault additionally requires a user-owned private containing directory,
+-and owner-only vault and lock files. It rejects unsafe paths and symlinks. Windows ACLs
+-are not audited or changed by the FileVault backend; protect the vault directory with
+-Windows permissions.
++replacement. FileVault path safety covers every directory component leading to the
++vault. The containing directory must be owned by the current user and have mode `0700`.
++An intermediate group- or world-writable directory is rejected unless it has the sticky
++bit, because a writable ancestor can allow another user to rename, replace, or redirect
++path components even when the final directory is private. FileVault rejects symlinks.
++Vault files and safe regular lock files must be owned by the current user with mode
++`0600`. These checks use POSIX ownership and mode bits; DSM ACL policy is not evaluated.
++Windows ACLs are not audited or changed by the FileVault backend, so protect the vault
++directory with Windows permissions.
+ 
+ FileVault locks modifications and compares the on-disk revision with the unlocked
+ session before committing. A stale session raises `VaultConflictError` rather than
+diff --git a/docs/troubleshooting.md b/docs/troubleshooting.md
+index 370a02f..08b7a0d 100644
+--- a/docs/troubleshooting.md
++++ b/docs/troubleshooting.md
+@@ -22,11 +22,26 @@ lost passphrase. See {doc}`backup-recovery`.
+ Initialization refuses overwrite. Inspect the selected path and use the existing vault
+ or choose a new path. See {doc}`secrets`.
+ 
+-## Vault directory must be private and user-owned
+-
+-On POSIX the containing directory and vault files must have safe ownership and
+-permissions. Inspect ownership and mode, then use a private directory owned by the
+-current user. Avoid symlinks. See {doc}`security`.
++## Vault path or permissions are unsafe
++
++On POSIX systems FileVault validates the entire directory chain. The vault's containing
++directory must be owned by the current user and have mode `0700`. Ancestor directories
++must not be group- or world-writable unless protected by the sticky bit. A private
++`0700` child directory is not sufficient when a higher ancestor is writable by other
++users.
++
++The error identifies the component that failed and reports its mode or owner where
++available. Inspect every component in the resolved vault path with tools such as:
++
++```console
++namei -l /absolute/path/to/backup.vault
++stat -c '%A %a %u:%g %n' /path/to/ancestor /path/to/private-directory
++```
++
++Vault files must have mode `0600` and be owned by the current user. Avoid symlinks in
++the path. On Synology DSM, VaultConfig checks POSIX mode bits and ownership; it does not
++interpret DSM ACLs. Do not change permissions on a shared system directory without
++understanding its other users and services. See {doc}`security` and {doc}`secrets`.
+ 
+ ## Vault changed during this unlocked session
+ 
+diff --git a/tests/test_secret_cli.py b/tests/test_secret_cli.py
+index 9449c95..c9c6b49 100644
+--- a/tests/test_secret_cli.py
++++ b/tests/test_secret_cli.py
+@@ -31,10 +31,107 @@ def test_secret_init_prompts_for_passphrase_without_echoing_it(tmp_path: Path) -
+ 
+     assert result.exit_code == 0, result.output
+     assert "Vault initialized." in result.output
++    assert "Vault passphrase:" in result.output
++    assert "Repeat for confirmation:" in result.output
+     assert PASSPHRASE not in result.output
+     assert path.exists()
+ 
+ 
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++def test_secret_init_rejects_unsafe_explicit_path_before_prompt(
++    tmp_path: Path,
++) -> None:
++    shared = tmp_path / "shared"
++    shared.mkdir()
++    shared.chmod(0o770)
++    private = shared / "private"
++    private.mkdir()
++    private.chmod(0o700)
++    path = private / "vault.vault"
++
++    result = CliRunner().invoke(main, ["secret", "init", "--vault-file", str(path)])
++
++    assert result.exit_code != 0
++    assert "Vault passphrase" not in result.output
++    assert str(shared) in result.output
++    assert "0770" in result.output
++    assert "writable by group or others" in result.output
++    assert "sticky bit" in result.output
++    assert PASSPHRASE not in result.output
++    assert not path.exists()
++    assert not (private / ".vault.vault.lock").exists()
++
++
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++def test_secret_init_rejects_unsafe_profile_path_before_prompt(
++    tmp_path: Path,
++) -> None:
++    shared = tmp_path / "shared"
++    shared.mkdir()
++    shared.chmod(0o770)
++    private = shared / "private"
++    private.mkdir()
++    private.chmod(0o700)
++    path = private / "backup.vault"
++    config_dir = tmp_path / "config"
++    config_dir.mkdir()
++    (config_dir / "vaults.toml").write_text(
++        f'[backup]\npath = "{path.as_posix()}"\nbackend = "file"\n',
++        encoding="utf-8",
++    )
++
++    result = CliRunner().invoke(
++        main,
++        ["secret", "--config-dir", str(config_dir), "--vault", "backup", "init"],
++    )
++
++    assert result.exit_code != 0
++    assert "Vault passphrase" not in result.output
++    assert str(shared) in result.output
++    assert "0770" in result.output
++    assert "writable by group or others" in result.output
++    assert PASSPHRASE not in result.output
++    assert not path.exists()
++
++
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++def test_secret_init_revalidates_path_after_passphrase_prompt(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    private = tmp_path / "private"
++    private.mkdir(mode=0o700)
++    private.chmod(0o700)
++    path = private / "vault.vault"
++    prompt_calls: list[bool] = []
++
++    def make_path_unsafe(*, confirm: bool = False) -> str:
++        prompt_calls.append(confirm)
++        private.chmod(0o770)
++        return PASSPHRASE
++
++    monkeypatch.setattr("vaultconfig.secret_cli._prompt_passphrase", make_path_unsafe)
++    result = CliRunner().invoke(main, ["secret", "init", "--vault-file", str(path)])
++    private.chmod(0o700)
++
++    assert result.exit_code != 0
++    assert prompt_calls == [True]
++    assert str(private) in result.output
++    assert "0770" in result.output
++    assert not path.exists()
++
++
++def test_secret_init_detects_existing_vault_before_prompt(tmp_path: Path) -> None:
++    path = tmp_path / "vault.vault"
++    FileVault(path).initialize(PASSPHRASE)
++
++    result = CliRunner().invoke(main, ["secret", "init", "--vault-file", str(path)])
++
++    assert result.exit_code != 0
++    assert "Vault passphrase" not in result.output
++    assert "vault file already exists" in result.output
++
++
+ def test_create_uses_hidden_prompt_and_refuses_existing_secret(tmp_path: Path) -> None:
+     path = tmp_path / "vault.vault"
+     _initialized_vault(path)
+diff --git a/tests/test_secrets_file.py b/tests/test_secrets_file.py
+index 3c6493c..6318aa2 100644
+--- a/tests/test_secrets_file.py
++++ b/tests/test_secrets_file.py
+@@ -379,58 +379,199 @@ def test_file_vault_uses_private_directory_file_and_lock_modes(tmp_path: Path) -
+     )
+ 
+ 
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++def test_file_vault_reports_writable_shared_ancestor(tmp_path: Path) -> None:
++    shared = tmp_path / "shared"
++    shared.mkdir()
++    shared.chmod(0o770)
++    private = shared / "private"
++    private.mkdir()
++    private.chmod(0o700)
++    passphrase = "unique-do-not-disclose-passphrase"
++
++    with pytest.raises(VaultPermissionError) as exc_info:
++        FileVault(private / "credentials.vault").initialize(passphrase)
++
++    error = exc_info.value
++    assert isinstance(error, VaultError)
++    assert error.reason == "shared-writable-ancestor"
++    assert error.path == shared
++    assert error.mode == 0o770
++    assert error.owner_uid == shared.stat().st_uid
++    assert passphrase not in str(error)
++    assert passphrase not in repr(error)
++
++
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++def test_file_vault_accepts_sticky_writable_ancestor(tmp_path: Path) -> None:
++    shared = tmp_path / "shared"
++    shared.mkdir()
++    shared.chmod(0o1777)
++    private = shared / "private"
++    private.mkdir()
++    private.chmod(0o700)
++
++    path = private / "credentials.vault"
++    FileVault(path).initialize(PASSPHRASE)
++
++    assert path.exists()
++
++
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++@pytest.mark.parametrize("mode", [0o750, 0o1700])
++def test_file_vault_reports_private_directory_mode(tmp_path: Path, mode: int) -> None:
++    private = tmp_path / "private"
++    private.mkdir()
++    private.chmod(mode)
++
++    with pytest.raises(VaultPermissionError) as exc_info:
++        FileVault(private / "credentials.vault").initialize(PASSPHRASE)
++
++    error = exc_info.value
++    assert error.reason == "private-directory-required"
++    assert error.path == private
++    assert error.mode == mode
++    assert error.expected_mode == 0o700
++
++
++@pytest.mark.skipif(
++    os.name != "posix" or not hasattr(os, "geteuid"),
++    reason="POSIX ownership checks are unavailable",
++)
++def test_file_vault_reports_private_directory_owner(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    private = tmp_path / "private"
++    private.mkdir(mode=0o700)
++    private.chmod(0o700)
++    owner_uid = os.geteuid()
++    monkeypatch.setattr("vaultconfig.secrets.fileio.os.geteuid", lambda: owner_uid + 1)
++
++    with pytest.raises(VaultPermissionError) as exc_info:
++        FileVault(private / "credentials.vault").initialize(PASSPHRASE)
++
++    error = exc_info.value
++    assert error.reason == "private-directory-required"
++    assert error.path == private
++    assert error.mode == 0o700
++    assert error.owner_uid == owner_uid
++    assert error.expected_mode == 0o700
++
++
+ @pytest.mark.skipif(os.name != "posix", reason="POSIX symlink checks are unavailable")
+ def test_file_vault_rejects_symlinked_file_and_parent(tmp_path: Path) -> None:
+     real_dir = tmp_path / "real"
+     real_dir.mkdir(mode=0o700)
++    real_dir.chmod(0o700)
+     real_vault = FileVault(real_dir / "credentials.vault")
+     real_vault.initialize(PASSPHRASE)
+ 
+     file_link = tmp_path / "file-link.vault"
+     file_link.symlink_to(real_vault.path)
+-    with pytest.raises(VaultPermissionError):
++    with pytest.raises(VaultPermissionError) as file_error:
+         FileVault(file_link).inspect()
+-    with pytest.raises(VaultPermissionError), FileVault(file_link).open(PASSPHRASE):
+-        pass
++    assert file_error.value.reason == "file-not-regular"
++    assert file_error.value.path == file_link
+ 
+     parent_link = tmp_path / "parent-link"
+     parent_link.symlink_to(real_dir, target_is_directory=True)
+-    with pytest.raises(VaultPermissionError):
++    with pytest.raises(VaultPermissionError) as parent_error:
+         FileVault(parent_link / "new.vault").initialize(PASSPHRASE)
++    assert parent_error.value.reason == "unsafe-directory-component"
++    assert parent_error.value.path == parent_link
+ 
+ 
+ @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
+-def test_file_vault_rejects_unsafe_file_permissions(tmp_path: Path) -> None:
++def test_file_vault_reports_unsafe_file_permissions(tmp_path: Path) -> None:
+     path = tmp_path / "credentials.vault"
+     vault = FileVault(path)
+     vault.initialize(PASSPHRASE)
+     path.chmod(0o644)
+-    with pytest.raises(VaultPermissionError), vault.open(PASSPHRASE):
+-        pass
++
++    with pytest.raises(VaultPermissionError) as exc_info:
++        vault.inspect()
++
++    error = exc_info.value
++    assert error.reason == "file-mode"
++    assert error.path == path
++    assert error.mode == 0o644
++    assert error.expected_mode == 0o600
+ 
+ 
+ @pytest.mark.skipif(
+     os.name != "posix" or not hasattr(os, "geteuid"),
+     reason="POSIX ownership checks are unavailable",
+ )
+-def test_file_vault_rejects_wrong_file_owner(
++def test_file_vault_reports_wrong_file_owner(
+     tmp_path: Path,
+     monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+     vault = FileVault(tmp_path / "credentials.vault")
+     vault.initialize(PASSPHRASE)
+     original_fstat = os.fstat
++    owner_uid = os.stat(vault.path).st_uid
+ 
+     def wrong_owner_fstat(descriptor: int) -> os.stat_result:
+         info = original_fstat(descriptor)
+         values = list(info)
+-        values[4] = info.st_uid + 1
++        values[4] = owner_uid + 1
+         return os.stat_result(values)
+ 
+     monkeypatch.setattr("vaultconfig.secrets.fileio.os.fstat", wrong_owner_fstat)
+-    with pytest.raises(VaultPermissionError, match="user-owned"):
++    with pytest.raises(VaultPermissionError) as exc_info:
+         vault.inspect()
+ 
++    error = exc_info.value
++    assert error.reason == "file-owner"
++    assert error.path == vault.path
++    assert error.mode == 0o600
++    assert error.owner_uid == owner_uid + 1
++
++
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++def test_file_vault_reports_unsafe_lock_component(tmp_path: Path) -> None:
++    vault = FileVault(tmp_path / "credentials.vault")
++    lock_path = tmp_path / ".credentials.vault.lock"
++    lock_path.symlink_to(tmp_path / "unrelated")
++
++    with pytest.raises(VaultPermissionError) as exc_info:
++        vault.initialize(PASSPHRASE)
++
++    assert exc_info.value.reason == "lock-not-regular"
++    assert exc_info.value.path == lock_path
++
++
++@pytest.mark.skipif(
++    os.name != "posix" or not hasattr(os, "geteuid"),
++    reason="POSIX ownership checks are unavailable",
++)
++def test_file_vault_reports_wrong_lock_owner(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    vault = FileVault(tmp_path / "credentials.vault")
++    lock_path = tmp_path / ".credentials.vault.lock"
++    lock_path.touch()
++    lock_path.chmod(0o600)
++    owner_uid = os.stat(lock_path).st_uid
++    original_fstat = os.fstat
++
++    def wrong_owner_fstat(descriptor: int) -> os.stat_result:
++        info = original_fstat(descriptor)
++        values = list(info)
++        values[4] = owner_uid + 1
++        return os.stat_result(values)
++
++    monkeypatch.setattr("vaultconfig.secrets.fileio.os.fstat", wrong_owner_fstat)
++    with pytest.raises(VaultPermissionError) as exc_info:
++        vault.initialize(PASSPHRASE)
++
++    assert exc_info.value.reason == "lock-owner"
++    assert exc_info.value.path == lock_path
++    assert exc_info.value.owner_uid == owner_uid + 1
++
+ 
+ def test_file_vault_rejects_oversized_file_before_unlock(tmp_path: Path) -> None:
+     path = tmp_path / "credentials.vault"
+diff --git a/vaultconfig/secret_cli.py b/vaultconfig/secret_cli.py
+index 49ea532..d3bd01d 100644
+--- a/vaultconfig/secret_cli.py
++++ b/vaultconfig/secret_cli.py
+@@ -29,8 +29,10 @@ from vaultconfig.secrets import (
+     FileVault,
+     ListableSecretStore,
+     VaultError,
++    VaultPermissionError,
+ )
+ from vaultconfig.secrets.envelope import MAX_PLAINTEXT_SIZE
++from vaultconfig.secrets.fileio import validate_vault_directory
+ from vaultconfig.vault_profiles import (
+     VaultProfileError,
+     default_profiles_path,
+@@ -130,7 +132,145 @@ def _selected_profile_name(
+     return selected_name
+ 
+ 
++def _format_vault_permission_error(error: VaultPermissionError) -> str:
++    path = None if error.path is None else str(error.path)
++    mode = None if error.mode is None else f"{error.mode:04o}"
++    current_uid = os.geteuid() if hasattr(os, "geteuid") else None
++
++    if error.reason == "shared-writable-ancestor":
++        lines = [
++            "vault path is unsafe: an ancestor directory is writable by group or others"
++        ]
++        if path is not None:
++            lines.append(f"Directory: {path}")
++        if mode is not None:
++            lines.append(f"Mode: {mode}")
++        lines.extend(
++            [
++                (
++                    "Problem: group/other write bits are set and the sticky bit is not "
++                    "set."
++                ),
++                (
++                    "Required: vault path ancestors must not be writable by other users"
++                    " unless protected by the sticky bit."
++                ),
++                (
++                    "Hint: choose a vault location with a safe ancestor chain."
++                    " A private 0700 child directory alone does not make"
++                    " a writable ancestor safe."
++                ),
++            ]
++        )
++        return "\n".join(lines)
++
++    if error.reason == "private-directory-required":
++        wrong_owner = (
++            error.owner_uid is not None
++            and current_uid is not None
++            and error.owner_uid != current_uid
++        )
++        headline = (
++            "vault directory is owned by another user"
++            if wrong_owner
++            else "vault directory is not private"
++        )
++        lines = [headline]
++        if path is not None:
++            lines.append(f"Directory: {path}")
++        if mode is not None:
++            lines.append(f"Mode: {mode}")
++        if error.owner_uid is not None:
++            lines.append(f"Owner UID: {error.owner_uid}")
++        if current_uid is not None:
++            lines.append(f"Current UID: {current_uid}")
++        lines.append(
++            "Required: the vault's containing directory must be owned by the current "
++            "user and have mode 0700."
++        )
++        lines.append(
++            "Hint: use a dedicated private directory. Do not change permissions on a "
++            "shared system directory without understanding its other users."
++        )
++        return "\n".join(lines)
++
++    if error.reason in {"unsafe-directory-component", "not-directory"}:
++        symlink = error.reason == "unsafe-directory-component"
++        lines = [
++            "vault path is unsafe: a path component is a symlink"
++            if symlink
++            else "vault path is unsafe: a path component is not a directory"
++        ]
++        if path is not None:
++            lines.append(f"Directory: {path}")
++        lines.append(
++            "Required: FileVault paths must not contain symlinked or non-directory "
++            "components."
++        )
++        if symlink:
++            lines.append("Hint: use the real directory path instead of a symlink.")
++        return "\n".join(lines)
++
++    if error.reason in {"file-mode", "lock-mode"}:
++        lock_file = error.reason == "lock-mode"
++        lines = [
++            "vault lock file permissions are unsafe"
++            if lock_file
++            else "vault file permissions are unsafe"
++        ]
++        if path is not None:
++            lines.append(f"{'Lock file' if lock_file else 'File'}: {path}")
++        if mode is not None:
++            lines.append(f"Mode: {mode}")
++        lines.append(
++            "Required: existing lock files must have mode 0600."
++            if lock_file
++            else "Required: existing FileVault files must have mode 0600."
++        )
++        return "\n".join(lines)
++
++    if error.reason in {"file-owner", "lock-owner"}:
++        lock_file = error.reason == "lock-owner"
++        lines = [
++            "vault lock file is owned by another user"
++            if lock_file
++            else "vault file is owned by another user"
++        ]
++        if path is not None:
++            lines.append(f"{'Lock file' if lock_file else 'File'}: {path}")
++        if error.owner_uid is not None:
++            lines.append(f"Owner UID: {error.owner_uid}")
++        if current_uid is not None:
++            lines.append(f"Current UID: {current_uid}")
++        lines.append(
++            "Required: the vault lock file must be owned by the current user."
++            if lock_file
++            else "Required: the vault file must be owned by the current user."
++        )
++        return "\n".join(lines)
++
++    messages = {
++        "invalid-path": "vault path is invalid",
++        "directory-unavailable": "vault directory is unavailable",
++        "file-unavailable": "vault file is unavailable",
++        "file-not-regular": "vault path is not a regular file",
++        "file-access": "vault file is not safely accessible",
++        "file-write": "vault file is not safely writable",
++        "lock-access": "vault lock is not safely accessible",
++        "lock-not-regular": "vault lock is not a regular file",
++    }
++    message = messages.get(error.reason, "vault filesystem permissions are unsafe")
++    if path is None:
++        return message
++    label = "Directory" if error.reason == "directory-unavailable" else "File"
++    if error.reason in {"lock-access", "lock-not-regular"}:
++        label = "Lock file"
++    return f"{message}\n{label}: {path}"
++
++
+ def _error(error: Exception) -> click.ClickException:
++    if isinstance(error, VaultPermissionError):
++        return click.ClickException(_format_vault_permission_error(error))
+     if isinstance(error, VaultProfileError):
+         return click.ClickException(str(error))
+     if isinstance(error, VaultError):
+@@ -419,6 +559,7 @@ def init_secret(
+     try:
+         path = _resolve_path(ctx, vault_name, vault_file, config_dir)
+         vault = _file_vault_with_passphrase_policy(path, min_passphrase_length)
++        validate_vault_directory(vault.path, create=True)
+         vault.initialize(_prompt_passphrase(confirm=True))
+     except (VaultProfileError, VaultError) as error:
+         raise _error(error) from None
+diff --git a/vaultconfig/secrets/errors.py b/vaultconfig/secrets/errors.py
+index b9c1015..f1ce487 100644
+--- a/vaultconfig/secrets/errors.py
++++ b/vaultconfig/secrets/errors.py
+@@ -1,3 +1,7 @@
++import os
++from pathlib import Path
++
++
+ class VaultError(Exception):
+     """Base class for secret-storage failures."""
+ 
+@@ -44,7 +48,27 @@ class VaultUnlockError(VaultError):
+ 
+ 
+ class VaultPermissionError(VaultError):
+-    """Raised when vault filesystem permissions are unsafe."""
++    """Raised when vault filesystem permissions are unsafe.
++
++    ``reason`` and the optional filesystem metadata are stable for API callers.
++    """
++
++    def __init__(
++        self,
++        message: str,
++        *,
++        reason: str | None = None,
++        path: str | os.PathLike[str] | None = None,
++        mode: int | None = None,
++        owner_uid: int | None = None,
++        expected_mode: int | None = None,
++    ) -> None:
++        super().__init__(message)
++        self.reason = reason
++        self.path = None if path is None else Path(path)
++        self.mode = mode
++        self.owner_uid = owner_uid
++        self.expected_mode = expected_mode
+ 
+ 
+ class VaultConflictError(VaultError):
+diff --git a/vaultconfig/secrets/fileio.py b/vaultconfig/secrets/fileio.py
+index 72e35e6..cf1ccbe 100644
+--- a/vaultconfig/secrets/fileio.py
++++ b/vaultconfig/secrets/fileio.py
+@@ -27,7 +27,9 @@ def vault_path(path: str | os.PathLike[str]) -> Path:
+             raise ValueError
+         return Path(os.path.abspath(Path(value).expanduser()))
+     except (TypeError, ValueError, OSError):
+-        raise VaultPermissionError("invalid vault path") from None
++        raise VaultPermissionError(
++            "invalid vault path", reason="invalid-path"
++        ) from None
+ 
+ 
+ def _check_directory(path: Path, *, create: bool) -> None:
+@@ -39,7 +41,11 @@ def _check_directory(path: Path, *, create: bool) -> None:
+             info = current.lstat()
+         except FileNotFoundError:
+             if not create:
+-                raise
++                raise VaultPermissionError(
++                    "vault directory is unavailable",
++                    reason="directory-unavailable",
++                    path=current,
++                ) from None
+             created = False
+             try:
+                 current.mkdir(mode=0o700)
+@@ -47,61 +53,151 @@ def _check_directory(path: Path, *, create: bool) -> None:
+             except FileExistsError:
+                 pass
+             except OSError:
+-                raise VaultPermissionError("vault directory is unavailable") from None
++                raise VaultPermissionError(
++                    "vault directory is unavailable",
++                    reason="directory-unavailable",
++                    path=current,
++                ) from None
+             if created and os.name != "nt":
+                 try:
+                     os.chmod(current, 0o700)
+                 except OSError:
+                     raise VaultPermissionError(
+-                        "vault directory is unavailable"
++                        "vault directory is unavailable",
++                        reason="directory-unavailable",
++                        path=current,
+                     ) from None
+             try:
+                 info = current.lstat()
+             except OSError:
+-                raise VaultPermissionError("vault directory is unavailable") from None
++                raise VaultPermissionError(
++                    "vault directory is unavailable",
++                    reason="directory-unavailable",
++                    path=current,
++                ) from None
+         except OSError:
+-            raise VaultPermissionError("vault directory is unavailable") from None
++            raise VaultPermissionError(
++                "vault directory is unavailable",
++                reason="directory-unavailable",
++                path=current,
++            ) from None
+ 
+-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+-            raise VaultPermissionError("vault path contains an unsafe directory")
++        mode = stat.S_IMODE(info.st_mode)
++        if stat.S_ISLNK(info.st_mode):
++            raise VaultPermissionError(
++                "vault path contains an unsafe directory",
++                reason="unsafe-directory-component",
++                path=current,
++                mode=mode,
++                owner_uid=info.st_uid,
++            )
++        if not stat.S_ISDIR(info.st_mode):
++            raise VaultPermissionError(
++                "vault path contains a non-directory component",
++                reason="not-directory",
++                path=current,
++                mode=mode,
++                owner_uid=info.st_uid,
++            )
+         if os.name != "nt":
+-            mode = stat.S_IMODE(info.st_mode)
+             if current == parent:
+-                if mode & 0o777 != 0o700 or (
+-                    hasattr(os, "geteuid") and info.st_uid != os.geteuid()
++                current_uid = os.geteuid() if hasattr(os, "geteuid") else None
++                if mode != 0o700 or (
++                    current_uid is not None and info.st_uid != current_uid
+                 ):
+                     raise VaultPermissionError(
+-                        "vault directory must be private and user-owned"
++                        "vault directory must be private and user-owned",
++                        reason="private-directory-required",
++                        path=current,
++                        mode=mode,
++                        owner_uid=info.st_uid,
++                        expected_mode=0o700,
+                     )
+             elif mode & 0o022 and not mode & stat.S_ISVTX:
+                 raise VaultPermissionError(
+-                    "vault path contains a writable shared directory"
++                    "vault path contains a writable shared directory",
++                    reason="shared-writable-ancestor",
++                    path=current,
++                    mode=mode,
++                    owner_uid=info.st_uid,
+                 )
+ 
+     if os.name != "nt" and current == parent == Path(parent.anchor):
+-        info = parent.lstat()
+-        if stat.S_IMODE(info.st_mode) & 0o777 != 0o700:
+-            raise VaultPermissionError("vault directory must be private and user-owned")
++        try:
++            info = parent.lstat()
++        except OSError:
++            raise VaultPermissionError(
++                "vault directory is unavailable",
++                reason="directory-unavailable",
++                path=parent,
++            ) from None
++        mode = stat.S_IMODE(info.st_mode)
++        current_uid = os.geteuid() if hasattr(os, "geteuid") else None
++        if mode != 0o700 or (current_uid is not None and info.st_uid != current_uid):
++            raise VaultPermissionError(
++                "vault directory must be private and user-owned",
++                reason="private-directory-required",
++                path=parent,
++                mode=mode,
++                owner_uid=info.st_uid,
++                expected_mode=0o700,
++            )
+ 
+ 
+-def _existing_file(path: Path) -> os.stat_result | None:
++def _existing_file(path: Path, *, lock: bool = False) -> os.stat_result | None:
+     try:
+         info = path.lstat()
+     except FileNotFoundError:
+         return None
+     except OSError:
+-        raise VaultPermissionError("vault file is unavailable") from None
++        reason = "lock-access" if lock else "file-unavailable"
++        raise VaultPermissionError(
++            "vault file is unavailable",
++            reason=reason,
++            path=path,
++        ) from None
+ 
++    mode = stat.S_IMODE(info.st_mode)
+     if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+-        raise VaultPermissionError("vault path is not a regular file")
++        reason = "lock-not-regular" if lock else "file-not-regular"
++        raise VaultPermissionError(
++            "vault path is not a regular file",
++            reason=reason,
++            path=path,
++            mode=mode,
++            owner_uid=info.st_uid,
++        )
+     if os.name != "nt":
+-        if stat.S_IMODE(info.st_mode) & 0o777 != 0o600:
+-            raise VaultPermissionError("vault file must have mode 0600")
++        if mode != 0o600:
++            reason = "lock-mode" if lock else "file-mode"
++            raise VaultPermissionError(
++                "vault file must have mode 0600",
++                reason=reason,
++                path=path,
++                mode=mode,
++                owner_uid=info.st_uid,
++                expected_mode=0o600,
++            )
+         if hasattr(os, "geteuid") and info.st_uid != os.geteuid():
+-            raise VaultPermissionError("vault file must be user-owned")
++            reason = "lock-owner" if lock else "file-owner"
++            raise VaultPermissionError(
++                "vault file must be user-owned",
++                reason=reason,
++                path=path,
++                mode=mode,
++                owner_uid=info.st_uid,
++            )
+     return info
+ 
+ 
++def validate_vault_directory(path: str | os.PathLike[str], *, create: bool) -> Path:
++    target = vault_path(path)
++    _check_directory(target, create=create)
++    if _existing_file(target) is not None:
++        raise VaultConflictError("vault file already exists")
++    return target
++
++
+ def vault_file_exists(path: str | os.PathLike[str]) -> bool:
+     target = vault_path(path)
+     _check_directory(target, create=False)
+@@ -119,18 +215,42 @@ def read_vault_file(path: str | os.PathLike[str]) -> bytes:
+         raise
+     except OSError as exc:
+         if exc.errno in (errno.ELOOP, errno.EACCES, errno.EPERM, errno.ENOTDIR):
+-            raise VaultPermissionError("vault file is not safely accessible") from None
++            raise VaultPermissionError(
++                "vault file is not safely accessible",
++                reason="file-access",
++                path=target,
++            ) from None
+         raise VaultError("could not read vault file") from None
+ 
+     try:
+         info = os.fstat(descriptor)
++        mode = stat.S_IMODE(info.st_mode)
+         if not stat.S_ISREG(info.st_mode):
+-            raise VaultPermissionError("vault path is not a regular file")
++            raise VaultPermissionError(
++                "vault path is not a regular file",
++                reason="file-not-regular",
++                path=target,
++                mode=mode,
++                owner_uid=info.st_uid,
++            )
+         if os.name != "nt":
+-            if stat.S_IMODE(info.st_mode) & 0o777 != 0o600:
+-                raise VaultPermissionError("vault file must have mode 0600")
++            if mode != 0o600:
++                raise VaultPermissionError(
++                    "vault file must have mode 0600",
++                    reason="file-mode",
++                    path=target,
++                    mode=mode,
++                    owner_uid=info.st_uid,
++                    expected_mode=0o600,
++                )
+             if hasattr(os, "geteuid") and info.st_uid != os.geteuid():
+-                raise VaultPermissionError("vault file must be user-owned")
++                raise VaultPermissionError(
++                    "vault file must be user-owned",
++                    reason="file-owner",
++                    path=target,
++                    mode=mode,
++                    owner_uid=info.st_uid,
++                )
+         with os.fdopen(descriptor, "rb", closefd=True) as source:
+             descriptor = -1
+             data = source.read(MAX_ENVELOPE_SIZE + 1)
+@@ -198,7 +318,11 @@ def write_vault_file(
+             except OSError:
+                 pass
+         if exc.errno in (errno.EACCES, errno.EPERM):
+-            raise VaultPermissionError("vault file is not safely writable") from None
++            raise VaultPermissionError(
++                "vault file is not safely writable",
++                reason="file-write",
++                path=target,
++            ) from None
+         raise VaultError("could not write vault file") from None
+ 
+ 
+@@ -211,19 +335,29 @@ def vault_lock(path: str | os.PathLike[str]) -> Iterator[None]:
+     target = vault_path(path)
+     _check_directory(target, create=True)
+     lock_path = _lock_file_path(target)
+-    _existing_file(lock_path)
++    _existing_file(lock_path, lock=True)
+     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+     try:
+         descriptor = os.open(lock_path, flags, 0o600)
+     except OSError:
+-        raise VaultPermissionError("vault lock is not safely accessible") from None
++        raise VaultPermissionError(
++            "vault lock is not safely accessible",
++            reason="lock-access",
++            path=lock_path,
++        ) from None
+ 
+     locked = False
+     try:
+         try:
+             info = os.fstat(descriptor)
+             if not stat.S_ISREG(info.st_mode):
+-                raise VaultPermissionError("vault lock is not a regular file")
++                raise VaultPermissionError(
++                    "vault lock is not a regular file",
++                    reason="lock-not-regular",
++                    path=lock_path,
++                    mode=stat.S_IMODE(info.st_mode),
++                    owner_uid=info.st_uid,
++                )
+             if os.name == "nt":
+                 import msvcrt
+ 
+@@ -234,7 +368,13 @@ def vault_lock(path: str | os.PathLike[str]) -> Iterator[None]:
+                 msvcrt.locking(descriptor, msvcrt.LK_LOCK, 1)  # type: ignore[attr-defined]
+             else:
+                 if hasattr(os, "geteuid") and info.st_uid != os.geteuid():
+-                    raise VaultPermissionError("vault lock must be user-owned")
++                    raise VaultPermissionError(
++                        "vault lock must be user-owned",
++                        reason="lock-owner",
++                        path=lock_path,
++                        mode=stat.S_IMODE(info.st_mode),
++                        owner_uid=info.st_uid,
++                    )
+                 os.fchmod(descriptor, 0o600)
+                 fcntl.flock(descriptor, fcntl.LOCK_EX)
+             locked = True
