@@ -1,0 +1,71 @@
+{
+  "candidate_count": 3,
+  "candidates": [
+    {
+      "additions": 2251,
+      "deletions": 318,
+      "patch_file": "a07112c3ed60245d6de7824912552723f6d76e1d.patch",
+      "patch_sha256": "8f8f50bbeb7b9a2db04cb248e0d85ce2d3a99b6acb152478eb5cb5113e3c5125",
+      "paths": [
+        "README.md",
+        "docs/agent.md",
+        "docs/api.md",
+        "docs/cli-reference.md",
+        "docs/cli.md",
+        "docs/examples/synology-backup.md",
+        "docs/quickstart.md",
+        "docs/secrets.md",
+        "docs/troubleshooting.md",
+        "docs/vault-profiles.md",
+        "tests/test_agent_cli.py",
+        "tests/test_secret_cli.py",
+        "tests/test_secrets_file.py",
+        "tests/test_vault_cli.py",
+        "tests/test_vault_profiles.py",
+        "vaultconfig/cli.py",
+        "vaultconfig/secret_cli.py",
+        "vaultconfig/secrets/__init__.py",
+        "vaultconfig/secrets/fileio.py",
+        "vaultconfig/vault_cli.py",
+        "vaultconfig/vault_diagnostics.py",
+        "vaultconfig/vault_profiles.py"
+      ],
+      "sha": "a07112c3ed60245d6de7824912552723f6d76e1d",
+      "short_sha": "a07112c",
+      "source_ref": "git:a07112c3ed60245d6de7824912552723f6d76e1d"
+    },
+    {
+      "additions": 2,
+      "deletions": 1,
+      "patch_file": "af044ecc11152789a373a451cf18e0b2bc640d58.patch",
+      "patch_sha256": "32c18e67011a9b388d72df98538f9c9e56061785025954f3febf1259a0dce328",
+      "paths": [
+        "tests/test_vault_profiles.py"
+      ],
+      "sha": "af044ecc11152789a373a451cf18e0b2bc640d58",
+      "short_sha": "af044ec",
+      "source_ref": "git:af044ecc11152789a373a451cf18e0b2bc640d58"
+    },
+    {
+      "additions": 1,
+      "deletions": 4,
+      "patch_file": "764d97482f8e28cc159bc26321d06034a1358d86.patch",
+      "patch_sha256": "14a7f230dd46c34254cb2ada08e72f3b10759e2de309846137aff4f9659e3e11",
+      "paths": [
+        "tests/test_vault_profiles.py"
+      ],
+      "sha": "764d97482f8e28cc159bc26321d06034a1358d86",
+      "short_sha": "764d974",
+      "source_ref": "git:764d97482f8e28cc159bc26321d06034a1358d86"
+    }
+  ],
+  "git_base_ref": "a75fd19bc37bded5662a1555c4e7a6f605103b25",
+  "git_base_sha": "a75fd19bc37bded5662a1555c4e7a6f605103b25",
+  "git_head_ref": "764d97482f8e28cc159bc26321d06034a1358d86",
+  "git_head_sha": "764d97482f8e28cc159bc26321d06034a1358d86",
+  "git_object_format": "sha1",
+  "include_merges": "nontrivial",
+  "object_type": "git_evidence_manifest",
+  "release_version": "v0.4.3",
+  "schema_version": 1
+}

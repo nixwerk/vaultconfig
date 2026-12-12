@@ -1,0 +1,44 @@
+schema: releaseledger.entry-batch.v1
+operation: create
+schema_version: 1
+object_type: release_entry_batch
+release_version: v0.4.3
+git_base_ref: a75fd19bc37bded5662a1555c4e7a6f605103b25
+git_base_sha: a75fd19bc37bded5662a1555c4e7a6f605103b25
+git_head_ref: 764d97482f8e28cc159bc26321d06034a1358d86
+git_head_sha: 764d97482f8e28cc159bc26321d06034a1358d86
+git_object_format: sha1
+include_merges: nontrivial
+entries:
+- kind: added
+  summary: Added commands to create, register, inspect, diagnose, and manage named vaults
+  status: accepted
+  source_refs:
+  - git:a07112c3ed60245d6de7824912552723f6d76e1d
+  paths:
+  - vaultconfig/vault_cli.py
+  - vaultconfig/vault_profiles.py
+  sources:
+  - git:a07112c3ed60245d6de7824912552723f6d76e1d
+- kind: added
+  summary: Added a check for vault path safety without unlocking or creating files
+  status: accepted
+  paths:
+  - vaultconfig/secrets/fileio.py
+  sources:
+  - git:a07112c3ed60245d6de7824912552723f6d76e1d
+- kind: deprecated
+  summary: Deprecated secret init, inspect, and passwd in favor of named vault commands while retaining direct-file operations
+  status: accepted
+  paths:
+  - vaultconfig/secret_cli.py
+  sources:
+  - git:a07112c3ed60245d6de7824912552723f6d76e1d
+- kind: docs
+  summary: Documented expanded vault setup, agent usage, CLI reference, and troubleshooting documentation
+  status: accepted
+  paths:
+  - docs/cli-reference.md
+  - docs/vault-profiles.md
+  sources:
+  - git:a07112c3ed60245d6de7824912552723f6d76e1d

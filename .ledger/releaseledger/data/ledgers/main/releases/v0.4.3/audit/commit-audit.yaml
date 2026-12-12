@@ -1,0 +1,111 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 3
+release_version: v0.4.3
+git_base_ref: v0.4.2
+git_base_sha: a75fd19bc37bded5662a1555c4e7a6f605103b25
+git_head_ref: HEAD
+git_head_sha: 764d97482f8e28cc159bc26321d06034a1358d86
+git_range: a75fd19bc37bded5662a1555c4e7a6f605103b25..764d97482f8e28cc159bc26321d06034a1358d86
+commit_count: 3
+rows:
+- sha: a07112c3ed60245d6de7824912552723f6d76e1d
+  source_ref: git:a07112c3ed60245d6de7824912552723f6d76e1d
+  short_sha: a07112c
+  changed_paths:
+  - README.md
+  - docs/agent.md
+  - docs/api.md
+  - docs/cli-reference.md
+  - docs/cli.md
+  - docs/examples/synology-backup.md
+  - docs/quickstart.md
+  - docs/secrets.md
+  - docs/troubleshooting.md
+  - docs/vault-profiles.md
+  - tests/test_agent_cli.py
+  - tests/test_secret_cli.py
+  - tests/test_secrets_file.py
+  - tests/test_vault_cli.py
+  - tests/test_vault_profiles.py
+  - vaultconfig/cli.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secrets/__init__.py
+  - vaultconfig/secrets/fileio.py
+  - vaultconfig/vault_cli.py
+  - vaultconfig/vault_diagnostics.py
+  - vaultconfig/vault_profiles.py
+  stats:
+    files_changed: 22
+    insertions: 2251
+    deletions: 318
+  inspected: true
+  inspected_paths:
+  - README.md
+  - docs/agent.md
+  - docs/api.md
+  - docs/cli-reference.md
+  - docs/cli.md
+  - docs/examples/synology-backup.md
+  - docs/quickstart.md
+  - docs/secrets.md
+  - docs/troubleshooting.md
+  - docs/vault-profiles.md
+  - tests/test_agent_cli.py
+  - tests/test_secret_cli.py
+  - tests/test_secrets_file.py
+  - tests/test_vault_cli.py
+  - tests/test_vault_profiles.py
+  - vaultconfig/cli.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secrets/__init__.py
+  - vaultconfig/secrets/fileio.py
+  - vaultconfig/vault_cli.py
+  - vaultconfig/vault_diagnostics.py
+  - vaultconfig/vault_profiles.py
+  observed_behavior: Adds named vault lifecycle commands, safe profile persistence,
+    path diagnostics, deprecation warnings, and documentation.
+  public_impact: public
+  decision: accepted
+  stale: false
+  evidence_subject: 'feat: better ui'
+  target_entry_id: entry-0001
+  notes: ''
+- sha: af044ecc11152789a373a451cf18e0b2bc640d58
+  source_ref: git:af044ecc11152789a373a451cf18e0b2bc640d58
+  short_sha: af044ec
+  changed_paths:
+  - tests/test_vault_profiles.py
+  stats:
+    files_changed: 1
+    insertions: 2
+    deletions: 1
+  inspected: true
+  inspected_paths:
+  - tests/test_vault_profiles.py
+  observed_behavior: Adjusts a profile serialization test to escape Windows path separators.
+  public_impact: internal
+  decision: internal
+  stale: false
+  evidence_subject: 'chore: pytest'
+  notes: ''
+- sha: 764d97482f8e28cc159bc26321d06034a1358d86
+  source_ref: git:764d97482f8e28cc159bc26321d06034a1358d86
+  short_sha: 764d974
+  changed_paths:
+  - tests/test_vault_profiles.py
+  stats:
+    files_changed: 1
+    insertions: 1
+    deletions: 4
+  inspected: true
+  inspected_paths:
+  - tests/test_vault_profiles.py
+  observed_behavior: Reformats the expected profile serialization string in a test.
+  public_impact: internal
+  decision: internal
+  stale: false
+  evidence_subject: 'chore: pytest'
+  notes: ''

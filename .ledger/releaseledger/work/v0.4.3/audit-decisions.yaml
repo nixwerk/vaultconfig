@@ -1,0 +1,55 @@
+rows:
+- sha: a07112c3ed60245d6de7824912552723f6d76e1d
+  inspected: true
+  inspected_paths:
+  - README.md
+  - docs/agent.md
+  - docs/api.md
+  - docs/cli-reference.md
+  - docs/cli.md
+  - docs/examples/synology-backup.md
+  - docs/quickstart.md
+  - docs/secrets.md
+  - docs/troubleshooting.md
+  - docs/vault-profiles.md
+  - tests/test_agent_cli.py
+  - tests/test_secret_cli.py
+  - tests/test_secrets_file.py
+  - tests/test_vault_cli.py
+  - tests/test_vault_profiles.py
+  - vaultconfig/cli.py
+  - vaultconfig/secret_cli.py
+  - vaultconfig/secrets/__init__.py
+  - vaultconfig/secrets/fileio.py
+  - vaultconfig/vault_cli.py
+  - vaultconfig/vault_diagnostics.py
+  - vaultconfig/vault_profiles.py
+  observed_behavior: 'Adds named vault lifecycle commands, safe profile persistence, path diagnostics, deprecation warnings, and documentation.'
+  public_impact: public
+  decision: accepted
+  target_entry_key: null
+  target_entry_id: null
+  notes: ''
+  stale: false
+- sha: af044ecc11152789a373a451cf18e0b2bc640d58
+  inspected: true
+  inspected_paths:
+  - tests/test_vault_profiles.py
+  observed_behavior: 'Adjusts a profile serialization test to escape Windows path separators.'
+  public_impact: internal
+  decision: internal
+  target_entry_key: null
+  target_entry_id: null
+  notes: ''
+  stale: false
+- sha: 764d97482f8e28cc159bc26321d06034a1358d86
+  inspected: true
+  inspected_paths:
+  - tests/test_vault_profiles.py
+  observed_behavior: 'Reformats the expected profile serialization string in a test.'
+  public_impact: internal
+  decision: internal
+  target_entry_key: null
+  target_entry_id: null
+  notes: ''
+  stale: false

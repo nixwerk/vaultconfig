@@ -1,0 +1,3078 @@
+ README.md                        |  80 ++++++--
+ docs/agent.md                    |  60 +++++-
+ docs/api.md                      |  13 ++
+ docs/cli-reference.md            | 103 ++++++++++
+ docs/cli.md                      | 155 ++++++++++-----
+ docs/examples/synology-backup.md | 126 +++++++++---
+ docs/quickstart.md               |  92 ++++++---
+ docs/secrets.md                  |  98 ++++++++--
+ docs/troubleshooting.md          |  41 +++-
+ docs/vault-profiles.md           | 111 ++++++++---
+ tests/test_agent_cli.py          |  94 +++++++++
+ tests/test_secret_cli.py         |  27 +++
+ tests/test_secrets_file.py       |  43 +++++
+ tests/test_vault_cli.py          | 402 +++++++++++++++++++++++++++++++++++++++
+ tests/test_vault_profiles.py     | 108 +++++++++++
+ vaultconfig/cli.py               |   2 +
+ vaultconfig/secret_cli.py        | 158 +++------------
+ vaultconfig/secrets/__init__.py  |   3 +
+ vaultconfig/secrets/fileio.py    |  43 +++++
+ vaultconfig/vault_cli.py         | 366 +++++++++++++++++++++++++++++++++++
+ vaultconfig/vault_diagnostics.py | 225 ++++++++++++++++++++++
+ vaultconfig/vault_profiles.py    | 219 ++++++++++++++++++++-
+ 22 files changed, 2251 insertions(+), 318 deletions(-)
+
+diff --git a/README.md b/README.md
+index b8abe48..b2ec55a 100644
+--- a/README.md
++++ b/README.md
+@@ -34,7 +34,61 @@ Optional integrations are installed with `pip install 'vaultconfig[yaml]'` or
+ integration. The operating-system keyring must also be available to the current user.
+ See [installation](docs/installation.md).
+ 
+-## 60-second configuration example
++## Create a vault and use it with a backup tool
++
++Create a named vault. VaultConfig stores it in the private user data directory by
++default and records its profile without requiring manual TOML edits:
++
++```bash
++vaultconfig vault create backup --agent
++vaultconfig secret create --vault backup restic/password
++```
++
++The CLI prompts for the vault passphrase and credential without echoing either value. Do
++not put either value in a command argument. The default passphrase minimum is 12
++characters. A custom minimum can be set with `--min-passphrase-length`; this policy is
++not stored in the vault.
++
++Start the local agent and unlock the vault for the job window:
++
++```bash
++vaultconfig agent start --background
++vaultconfig agent unlock backup --ttl 8h
++```
++
++Run Restic through VaultConfig. The repository and backup-data paths belong to Restic,
++not to the credential vault:
++
++```bash
++# Initialize the repository once:
++vaultconfig secret run \
++  --vault backup \
++  --agent-required \
++  --env RESTIC_PASSWORD=restic/password \
++  -- restic --repo /volume1/backup/restic init
++
++# Run each backup:
++vaultconfig secret run \
++  --vault backup \
++  --agent-required \
++  --env RESTIC_PASSWORD=restic/password \
++  -- restic --repo /volume1/backup/restic backup /volume1/data
++```
++
++`--agent-required` fails closed if the local agent or unlocked profile is unavailable.
++The secret is provided to Restic through its environment and is not placed in process
++arguments by VaultConfig. Keep the credential vault in its private user data directory,
++separate from shared backup data. See the [secrets guide](docs/secrets.md),
++[agent guide](docs/agent.md), and
++[Synology backup example](docs/examples/synology-backup.md).
++
++For an interactive run without the agent, omit `--agent-required`. VaultConfig then
++prompts for the vault passphrase. Use `vaultconfig vault doctor backup` for path
++permissions diagnostics without unlocking the vault.
++
++## Manage application configuration
++
++The equivalent Python API uses `ConfigManager`:
+ 
+ ```bash
+ vaultconfig init --config-dir ./app-config --format toml
+@@ -42,8 +96,6 @@ vaultconfig set --config-dir ./app-config --create database host=localhost port=
+ vaultconfig get --config-dir ./app-config database host
+ ```
+ 
+-The equivalent Python API uses `ConfigManager`:
+-
+ ```python
+ from vaultconfig import ConfigManager
+ 
+@@ -54,23 +106,6 @@ if entry is not None:
+     print(entry.get("host"))
+ ```
+ 
+-## Need secret storage?
+-
+-Initialize a separate file vault, then create a named secret. VaultConfig prompts for
+-the passphrase and secret value without echoing either value.
+-
+-```bash
+-vaultconfig secret init --vault-file ./secrets.vault
+-vaultconfig secret create --vault-file ./secrets.vault service/token
+-```
+-
+-New FileVault passphrases require at least 12 characters by default. To enforce a
+-different minimum, use
+-`vaultconfig secret init --vault-file ./secrets.vault --min-passphrase-length 20`. The
+-policy is not stored in the vault; repeat the option with `vaultconfig secret passwd` to
+-enforce it later. See the [secrets guide](docs/secrets.md) for backend selection,
+-recovery, and limits.
+-
+ ## Choose the right mechanism
+ 
+ | Mechanism                     | Use it for                                       | Important limit                                                          |
+@@ -90,6 +125,11 @@ recovery, and limits.
+ - [CLI reference](docs/cli.md) and [Python API reference](docs/api.md)
+ - [Examples and recipes](docs/examples.md)
+ 
++The older `secret init`, `secret inspect`, and `secret passwd` lifecycle commands remain
++available for compatibility and print deprecation guidance to stderr. Prefer the `vault`
++commands for vault lifecycle operations. Secret-entry commands such as `secret create`,
++`secret get`, and `secret run` remain the normal way to work with credentials.
++
+ ## Development
+ 
+ ```bash
+diff --git a/docs/agent.md b/docs/agent.md
+index b4c6785..f4accbf 100644
+--- a/docs/agent.md
++++ b/docs/agent.md
+@@ -7,7 +7,8 @@ An operator must unlock each configured vault manually.
+ ## Requirements
+ 
+ - POSIX operating system. The agent is not supported on Windows.
+-- A FileVault profile enabled for agent use with `agent = true`.
++- A named FileVault profile with agent access enabled, created with
++  `vault create NAME --agent` or configured manually with `agent = true`.
+ - A private runtime directory owned by the current user. VaultConfig creates it with
+   mode `0700` and uses a private Unix socket.
+ - A passphrase entered by an operator when unlocking. The agent never stores it for
+@@ -18,11 +19,23 @@ The agent and its clients must use the same runtime directory. Set
+ uses `$XDG_RUNTIME_DIR/vaultconfig` when `XDG_RUNTIME_DIR` is set, and a per-user path
+ below the system temporary directory.
+ 
+-## Configure a vault profile
++## Create a named, agent-enabled vault
+ 
+-Create a FileVault and an agent-enabled profile as described in {doc}`vault-profiles`.
+-Agent operations select a named profile with `--vault NAME`. The profile does not unlock
+-the vault.
++Create a vault and profile without editing TOML:
++
++```bash
++vaultconfig vault create backup --agent
++vaultconfig secret create --vault backup restic/password
++```
++
++The `--agent` flag records that this profile may be unlocked through the agent. It does
++not unlock the vault or store its passphrase. VaultConfig places the vault in the
++private user data directory by default and creates the profile in the user configuration
++directory. For existing FileVaults, use `vault add NAME --path FILE --agent`; it
++registers metadata without changing the file or prompting. See {doc}`vault-profiles` for
++locations and the advanced TOML format. Agent operations select a named profile, for
++example `--vault backup`. The profile does not unlock the vault. An operator must run
++`agent unlock` after each agent start or reboot.
+ 
+ ## Start, unlock, and stop
+ 
+@@ -48,6 +61,43 @@ The socket is private and scoped to the current OS user. It is not a per-process
+ per-secret access-control system. Use a dedicated OS account when credentials must be
+ isolated from unrelated workloads. See {doc}`security` for the trust boundary.
+ 
++## Deliver a credential to a backup tool
++
++After manually unlocking the profile, use `secret run` to deliver the credential to the
++child process. For Restic, initialize the repository once and then run backups:
++
++```bash
++vaultconfig secret run \
++  --vault backup \
++  --agent-required \
++  --env RESTIC_PASSWORD=restic/password \
++  -- restic --repo /volume1/backup/restic init
++
++vaultconfig secret run \
++  --vault backup \
++  --agent-required \
++  --env RESTIC_PASSWORD=restic/password \
++  -- restic --repo /volume1/backup/restic backup /volume1/data
++```
++
++The credential vault stays in the account's private user data directory. The Restic
++repository and backup data use their separate NAS paths. `--agent-required` fails rather
++than prompting or opening FileVault directly if the agent is unavailable, the profile is
++not agent-enabled, or it is locked. The secret is delivered to the child environment,
++not placed in VaultConfig's child-process arguments. See {doc}`secret-delivery` for
++other channels and their exposure boundaries.
++
++For example, a program that accepts a GitHub token through `GH_TOKEN` can be launched
++as:
++
++```bash
++vaultconfig secret run \
++  --vault backup \
++  --agent-required \
++  --env GH_TOKEN=github/personal \
++  -- /path/to/github-backup --output /volume1/backup/github
++```
++
+ ## Require the agent
+ 
+ Add `--agent-required` to `secret get` or `secret run` to require the local agent. If
+diff --git a/docs/api.md b/docs/api.md
+index 904ed8f..d6950dc 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -196,6 +196,19 @@ local-agent access.
+ 
+ ```
+ 
++`diagnose_vault_path(path)` applies the FileVault filesystem policy without creating a
++vault or lock file and without unlocking or enumerating secrets. It returns non-secret
++filesystem facts in `VaultPathDiagnostic`, including the target, safety result, failing
++component, observed mode and ownership, and whether the vault and lock files exist.
++
++```{autoclass} vaultconfig.secrets.VaultPathDiagnostic
++:members:
++```
++
++```{autofunction} vaultconfig.secrets.diagnose_vault_path
++
++```
++
+ ```{autoclass} vaultconfig.secrets.VaultConflictError
+ 
+ ```
+diff --git a/docs/cli-reference.md b/docs/cli-reference.md
+index 91f68ad..aefcd2d 100644
+--- a/docs/cli-reference.md
++++ b/docs/cli-reference.md
+@@ -38,6 +38,7 @@ Commands:
+   show          Show configuration.
+   unset         Remove configuration keys.
+   validate      Validate a configuration against a schema.
++  vault         Create, inspect, and diagnose named secret vaults.
+ ```
+ 
+ ## `vaultconfig agent`
+@@ -827,3 +828,105 @@ Options:
+   -s, --schema PATH      Schema file (YAML or JSON)
+   --help                 Show this message and exit.
+ ```
++
++## `vaultconfig vault`
++
++```text
++Usage: vaultconfig vault [OPTIONS] COMMAND [ARGS]...
++
++  Create, inspect, and diagnose named secret vaults.
++
++Options:
++  --help  Show this message and exit.
++
++Commands:
++  add     Register an existing FileVault under a profile name.
++  create  Create a named encrypted vault and its profile.
++  doctor  Diagnose a named or explicitly selected vault path without unlocking.
++  list    List named vault profiles without opening vaults.
++  passwd  Change the passphrase for a named vault.
++  show    Show profile and non-secret metadata for a named vault.
++```
++
++## `vaultconfig vault add`
++
++```text
++Usage: vaultconfig vault add [OPTIONS] NAME
++
++  Register an existing FileVault under a profile name.
++
++Options:
++  --path FILE           [required]
++  --agent / --no-agent  [default: no-agent]
++  --config-dir PATH
++  --help                Show this message and exit.
++```
++
++## `vaultconfig vault create`
++
++```text
++Usage: vaultconfig vault create [OPTIONS] NAME
++
++  Create a named encrypted vault and its profile.
++
++Options:
++  --path PATH
++  --agent / --no-agent            [default: no-agent]
++  --min-passphrase-length INTEGER
++                                  Minimum length for the new vault passphrase. This
++                                  policy is not stored.  [default: 12; x>=1]
++  --config-dir PATH
++  --help                          Show this message and exit.
++```
++
++## `vaultconfig vault doctor`
++
++```text
++Usage: vaultconfig vault doctor [OPTIONS] [NAME]
++
++  Diagnose a named or explicitly selected vault path without unlocking.
++
++Options:
++  --path PATH
++  --config-dir PATH
++  --help             Show this message and exit.
++```
++
++## `vaultconfig vault list`
++
++```text
++Usage: vaultconfig vault list [OPTIONS]
++
++  List named vault profiles without opening vaults.
++
++Options:
++  --config-dir PATH
++  --help             Show this message and exit.
++```
++
++## `vaultconfig vault passwd`
++
++```text
++Usage: vaultconfig vault passwd [OPTIONS] NAME
++
++  Change the passphrase for a named vault.
++
++Options:
++  --min-passphrase-length INTEGER
++                                  Minimum length for the new vault passphrase. This
++                                  policy is not stored.  [default: 12; x>=1]
++  --config-dir PATH
++  --help                          Show this message and exit.
++```
++
++## `vaultconfig vault show`
++
++```text
++Usage: vaultconfig vault show [OPTIONS] NAME
++
++  Show profile and non-secret metadata for a named vault.
++
++Options:
++  --config-dir PATH
++  --help             Show this message and exit.
++```
+diff --git a/docs/cli.md b/docs/cli.md
+index 08fd9be..c96e545 100644
+--- a/docs/cli.md
++++ b/docs/cli.md
+@@ -21,46 +21,52 @@ and INI. Import also accepts JSON.
+ This index lists each implemented leaf command. The first column is checked against the
+ installed Click command tree by the documentation tests.
+ 
+-| Command                            | Argument shape        | Purpose                                                          |
+-| ---------------------------------- | --------------------- | ---------------------------------------------------------------- |
+-| `vaultconfig init`                 | Options               | Create or initialize a configuration directory.                  |
+-| `vaultconfig list`                 | `[CONFIG_DIR]`        | List configuration names and encryption state.                   |
+-| `vaultconfig show`                 | `NAME`                | Display one configuration, optionally revealing obscured values. |
+-| `vaultconfig create`               | `NAME`                | Create a configuration, optionally encrypted.                    |
+-| `vaultconfig set`                  | `NAME ASSIGNMENTS...` | Set configuration values or create a missing configuration.      |
+-| `vaultconfig get`                  | `NAME KEY`            | Read one configuration value.                                    |
+-| `vaultconfig unset`                | `NAME KEYS...`        | Remove keys from a configuration.                                |
+-| `vaultconfig delete`               | `NAME`                | Delete a configuration.                                          |
+-| `vaultconfig copy`                 | `SOURCE DEST`         | Copy one configuration to another name.                          |
+-| `vaultconfig rename`               | `OLD_NAME NEW_NAME`   | Rename a configuration.                                          |
+-| `vaultconfig validate`             | `NAME`                | Validate a configuration against a schema.                       |
+-| `vaultconfig import`               | `NAME`                | Import a configuration from a file.                              |
+-| `vaultconfig export`               | `NAME`                | Export a configuration to a file or stdout.                      |
+-| `vaultconfig export-env`           | `NAME`                | Render configuration values as shell environment commands.       |
+-| `vaultconfig run`                  | `NAME COMMANDLINE...` | Run a command with configuration values in its environment.      |
+-| `vaultconfig encrypt set`          | Options               | Set directory-level encryption for managed configurations.       |
+-| `vaultconfig encrypt check`        | Options               | Report encryption status for configurations.                     |
+-| `vaultconfig encrypt remove`       | Options               | Remove directory-level configuration encryption.                 |
+-| `vaultconfig encrypt-file`         | `NAME`                | Encrypt one configuration file.                                  |
+-| `vaultconfig decrypt-file`         | `NAME`                | Decrypt one configuration file.                                  |
+-| `vaultconfig encrypt-dir`          | Options               | Encrypt all managed configurations in a directory.               |
+-| `vaultconfig decrypt-dir`          | Options               | Decrypt all managed configurations in a directory.               |
+-| `vaultconfig encryption status`    | Options               | Show encryption status.                                          |
+-| `vaultconfig obscure generate-key` | Options               | Generate a custom key for reversible obscuring.                  |
+-| `vaultconfig secret init`          | Options               | Initialize an encrypted FileVault.                               |
+-| `vaultconfig secret create`        | `NAME`                | Add a secret, refusing to replace an existing name.              |
+-| `vaultconfig secret set`           | `NAME`                | Create or replace a secret.                                      |
+-| `vaultconfig secret get`           | `NAME`                | Check for a secret or deliberately print it with `--stdout`.     |
+-| `vaultconfig secret delete`        | `NAME`                | Delete a secret entry.                                           |
+-| `vaultconfig secret list`          | Options               | List secret names without values.                                |
+-| `vaultconfig secret inspect`       | Options               | Inspect validated vault metadata without unlocking it.           |
+-| `vaultconfig secret passwd`        | Options               | Change the vault passphrase.                                     |
+-| `vaultconfig secret run`           | `[COMMAND]...`        | Deliver selected secrets to a child process.                     |
+-| `vaultconfig agent start`          | Options               | Start the POSIX agent, locked.                                   |
+-| `vaultconfig agent unlock`         | `VAULT`               | Unlock a named profile with a hidden passphrase prompt.          |
+-| `vaultconfig agent lock`           | Options               | Lock all active agent vault sessions.                            |
+-| `vaultconfig agent status`         | Options               | Show agent availability and vault lock state.                    |
+-| `vaultconfig agent stop`           | Options               | Lock sessions and stop the agent.                                |
++| Command                            | Argument shape            | Purpose                                                              |
++| ---------------------------------- | ------------------------- | -------------------------------------------------------------------- |
++| `vaultconfig init`                 | Options                   | Create or initialize a configuration directory.                      |
++| `vaultconfig list`                 | `[CONFIG_DIR]`            | List configuration names and encryption state.                       |
++| `vaultconfig show`                 | `NAME`                    | Display one configuration, optionally revealing obscured values.     |
++| `vaultconfig create`               | `NAME`                    | Create a configuration, optionally encrypted.                        |
++| `vaultconfig set`                  | `NAME ASSIGNMENTS...`     | Set configuration values or create a missing configuration.          |
++| `vaultconfig get`                  | `NAME KEY`                | Read one configuration value.                                        |
++| `vaultconfig unset`                | `NAME KEYS...`            | Remove keys from a configuration.                                    |
++| `vaultconfig delete`               | `NAME`                    | Delete a configuration.                                              |
++| `vaultconfig copy`                 | `SOURCE DEST`             | Copy one configuration to another name.                              |
++| `vaultconfig rename`               | `OLD_NAME NEW_NAME`       | Rename a configuration.                                              |
++| `vaultconfig validate`             | `NAME`                    | Validate a configuration against a schema.                           |
++| `vaultconfig import`               | `NAME`                    | Import a configuration from a file.                                  |
++| `vaultconfig export`               | `NAME`                    | Export a configuration to a file or stdout.                          |
++| `vaultconfig export-env`           | `NAME`                    | Render configuration values as shell environment commands.           |
++| `vaultconfig run`                  | `NAME COMMANDLINE...`     | Run a command with configuration values in its environment.          |
++| `vaultconfig encrypt set`          | Options                   | Set directory-level encryption for managed configurations.           |
++| `vaultconfig encrypt check`        | Options                   | Report encryption status for configurations.                         |
++| `vaultconfig encrypt remove`       | Options                   | Remove directory-level configuration encryption.                     |
++| `vaultconfig encrypt-file`         | `NAME`                    | Encrypt one configuration file.                                      |
++| `vaultconfig decrypt-file`         | `NAME`                    | Decrypt one configuration file.                                      |
++| `vaultconfig encrypt-dir`          | Options                   | Encrypt all managed configurations in a directory.                   |
++| `vaultconfig decrypt-dir`          | Options                   | Decrypt all managed configurations in a directory.                   |
++| `vaultconfig encryption status`    | Options                   | Show encryption status.                                              |
++| `vaultconfig obscure generate-key` | Options                   | Generate a custom key for reversible obscuring.                      |
++| `vaultconfig vault add`            | `NAME`                    | Register an existing FileVault without modifying it.                 |
++| `vaultconfig vault create`         | `NAME`                    | Create an encrypted FileVault and named profile.                     |
++| `vaultconfig vault doctor`         | `[NAME]` or `--path PATH` | Diagnose a profile or explicit path without unlocking.               |
++| `vaultconfig vault list`           | Options                   | List named profiles without opening their vaults.                    |
++| `vaultconfig vault passwd`         | `NAME`                    | Change a named vault passphrase.                                     |
++| `vaultconfig vault show`           | `NAME`                    | Show profile and non-secret vault metadata.                          |
++| `vaultconfig secret init`          | Options                   | Deprecated compatibility command for low-level vault initialization. |
++| `vaultconfig secret create`        | `NAME`                    | Add a secret, refusing to replace an existing name.                  |
++| `vaultconfig secret set`           | `NAME`                    | Create or replace a secret.                                          |
++| `vaultconfig secret get`           | `NAME`                    | Check for a secret or deliberately print it with `--stdout`.         |
++| `vaultconfig secret delete`        | `NAME`                    | Delete a secret entry.                                               |
++| `vaultconfig secret list`          | Options                   | List secret names without values.                                    |
++| `vaultconfig secret inspect`       | Options                   | Deprecated compatibility command for non-secret metadata.            |
++| `vaultconfig secret passwd`        | Options                   | Deprecated compatibility command for passphrase changes.             |
++| `vaultconfig secret run`           | `[COMMAND]...`            | Deliver selected secrets to a child process.                         |
++| `vaultconfig agent start`          | Options                   | Start the POSIX agent, locked.                                       |
++| `vaultconfig agent unlock`         | `VAULT`                   | Unlock a named profile with a hidden passphrase prompt.              |
++| `vaultconfig agent lock`           | Options                   | Lock all active agent vault sessions.                                |
++| `vaultconfig agent status`         | Options                   | Show agent availability and vault lock state.                        |
++| `vaultconfig agent stop`           | Options                   | Lock sessions and stop the agent.                                    |
+ 
+ ## Configuration commands
+ 
+@@ -88,18 +94,63 @@ sources, backup guidance, and the warning about `--password`: supplying a passwo
+ argv may expose it through shell history, process inspection, or command logs. The
+ hidden prompt is the normal interactive path.
+ 
+-## Secrets and local agent
+-
+-The secret CLI and vault profiles use FileVault. `KeyringVault` is available through the
+-Python API, not as a CLI backend. The secret command group takes `--vault-file PATH` for
+-direct selection or `--vault NAME` for a metadata-only profile. Secret values are
+-entered at a hidden prompt or read through `--stdin` or `--fd`; they are not accepted as
+-command arguments. `secret get` does not print a value unless `--stdout` is requested.
+-
+-`secret init` prompts twice without echoing and refuses overwrite. `secret passwd`
+-prompts for the current passphrase and a confirmed new passphrase. Both accept
+-`--min-passphrase-length INTEGER` (default 12); only the new passphrase is checked, and
+-the policy is not persisted. See {doc}`secrets`.
++## Vaults, secrets, and local agent
++
++The `vault` command group manages named FileVaults and their profiles. Create a new
++vault and enable local-agent access with:
++
++```bash
++vaultconfig vault create backup --agent
++```
++
++VaultConfig chooses a private user data location by default and creates the profile
++without manual TOML editing. `vault add NAME --path FILE` registers an existing
++FileVault without changing its contents or passphrase. `vault list` lists profiles, and
++`vault show NAME` reports non-secret metadata without unlocking or listing secret names.
++`vault doctor NAME` or `vault doctor --path PATH` diagnoses path safety without
++prompting. It does not change permissions. `vault passwd NAME` changes a named vault
++passphrase using the existing minimum-length policy; `--min-passphrase-length INTEGER`
++applies only to the new passphrase and is not stored.
++
++For an agent-backed Restic run, store `restic/password` in the vault, unlock the named
++profile, and pass the password through the child environment:
++
++```bash
++vaultconfig vault create backup --agent
++vaultconfig secret create --vault backup restic/password
++vaultconfig agent start --background
++vaultconfig agent unlock backup --ttl 8h
++# Initialize the repository once:
++vaultconfig secret run \
++  --vault backup \
++  --agent-required \
++  --env RESTIC_PASSWORD=restic/password \
++  -- restic --repo /volume1/backup/restic init
++
++# Run each backup:
++vaultconfig secret run \
++  --vault backup \
++  --agent-required \
++  --env RESTIC_PASSWORD=restic/password \
++  -- restic --repo /volume1/backup/restic backup /volume1/data
++```
++
++The vault stays in the private user data location; `/volume1/backup/restic` is Restic's
++repository. If the agent is unavailable, `--agent-required` fails instead of prompting
++or falling back.
++
++Use `secret create`, `secret set`, `secret get`, and `secret run` for secret entries.
++The secret CLI and named profiles use FileVault. `KeyringVault` is available through the
++Python API, not as a CLI backend. Secret commands accept `--vault-file PATH` for direct
++selection or `--vault NAME` for a named profile. Secret values are entered at a hidden
++prompt or read through `--stdin` or `--fd`; they are not accepted as command arguments.
++`secret get` does not print a value unless `--stdout` is requested.
++
++The lifecycle commands `secret init`, `secret inspect`, and `secret passwd` remain
++available for compatibility and print deprecation guidance to stderr. For new vaults use
++`vault create`; use `vault add` to register an existing file, `vault show` to inspect
++metadata, and `vault passwd` to change a passphrase. Direct `--vault-file` selection
++remains supported by the legacy commands.
+ 
+ `secret run` resolves values before starting the child, does not use a shell, and does
+ not substitute secrets into argv. Environment, stdin, file-descriptor, and runtime-file
+diff --git a/docs/examples/synology-backup.md b/docs/examples/synology-backup.md
+index 3af5ef4..d477cef 100644
+--- a/docs/examples/synology-backup.md
++++ b/docs/examples/synology-backup.md
+@@ -4,48 +4,86 @@ This is a deployment pattern, not a claim that VaultConfig has been tested on ev
+ version or Synology model. Verify permissions, mount behavior, scheduler environment,
+ and executable paths on the target NAS.
+ 
+-## Separate OS accounts and vault path
++## Separate credential and backup-data paths
+ 
+-Run backup jobs as a dedicated account such as `backupsvc`. Keep the backup vault,
+-profile, and agent runtime inaccessible to coding tools running under another account.
++Run vault and backup commands as a dedicated account such as `backupsvc`. Keep the
++credential vault and local-agent runtime private to that account. The vault is
++credential storage; it is not the backup repository or a backup destination.
+ 
+ | Resource                 | `backupsvc`                   | `pisvc`                       |
+ | ------------------------ | ----------------------------- | ----------------------------- |
+-| Backup vault and profile | Read/write                    | None                          |
+-| Agent runtime and socket | Read/write                    | None                          |
+-| Backup credentials       | Required access               | None unless explicitly needed |
++| Credential vault         | Private user-data directory   | None                          |
++| Vault profile            | User configuration directory  | None                          |
++| Agent runtime and socket | Private runtime directory     | None                          |
++| Backup repository/data   | Shared NAS backup path        | None unless explicitly needed |
+ | Coding projects          | None unless explicitly needed | Read/write                    |
+ 
+-As `backupsvc`, initialize the vault in a dedicated path whose complete ancestor chain
+-has been checked against FileVault's POSIX policy. The path below is illustrative only;
+-a private `0700` child does not make a writable ancestor safe.
++As `backupsvc`, use the private default data location. If DSM does not set
++`XDG_DATA_HOME`, the default is `$HOME/.local/share`:
+ 
+ ```bash
+-vaultconfig secret init --vault-file /volume1/private/vaultconfig/backup.vault
++export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
++export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
++vaultconfig vault create backup --agent
++vaultconfig secret create --vault backup imap/personal
++vaultconfig secret create --vault backup github/personal
++vaultconfig secret create --vault backup chatgpt/session
++vaultconfig secret create --vault backup restic/password
+ ```
+ 
+-Before initialization, verify the POSIX mode of every component in the selected path.
+-FileVault rejects a non-sticky ancestor that is group- or world-writable. DSM ACL
+-restrictions do not override this check because VaultConfig does not evaluate DSM ACLs.
+-Do not change permissions on a shared system directory without understanding its other
+-users and services. Prefer a genuinely private home or dedicated location for
+-`backupsvc`, then verify the actual path and modes on the target DSM device.
++VaultConfig creates the vault at `$XDG_DATA_HOME/vaultconfig/vaults/backup.vault` and
++writes the profile automatically under the account's configuration directory (normally
++`~/.config/vaultconfig/vaults.toml`). The prompts do not echo the passphrase or
++credential. `--agent` marks the profile eligible for local-agent access; the agent
++remains locked until a manual unlock.
+ 
+-Add a metadata-only profile to `~/.config/vaultconfig/vaults.toml`:
++Use the same `XDG_DATA_HOME` and `XDG_CONFIG_HOME` values for vault creation, agent
++startup, and scheduled commands. If either variable was set explicitly during setup,
++export the same value in each wrapper. Keep backup output separate, for example:
+ 
+-```toml
+-[backup]
+-backend = "file"
+-path = "/volume1/private/vaultconfig/backup.vault"
+-agent = true
++```text
++Credential vault:  $XDG_DATA_HOME/vaultconfig/vaults/backup.vault
++Backup repository: /volume1/backup/restic
++Backup output:     /volume1/backup/github
++```
++
++Do not put the credential vault under a shared backup directory just because that is
++where the backup data lives. Verify profile metadata without unlocking and diagnose the
++actual path with:
++
++```bash
++vaultconfig vault show backup
++vaultconfig vault doctor backup
++```
++
++For an existing FileVault, register it without rewriting its contents or passphrase:
++
++```bash
++vaultconfig vault add backup --path /path/to/existing/backup.vault --agent
+ ```
+ 
++`vault add` verifies metadata and path safety without requesting the passphrase. Before
++selecting a custom NAS path, run
++`vaultconfig vault doctor --path /absolute/path/to/backup.vault`. On POSIX, the vault's
++containing directory must be owned by `backupsvc` and have mode `0700`. Ancestors must
++not be group- or world-writable unless protected by the sticky bit. A private `0700`
++child does not make an unsafe writable ancestor safe.
++
++VaultConfig checks POSIX mode bits and ownership; DSM ACL restrictions do not override
++its path checks, and DSM ACLs are not interpreted by VaultConfig. Do not change
++permissions on a shared directory without understanding its users, services, ACLs, and
++share configuration. If a path is rejected, use the exact failing component and mode
++from `vault doctor` to investigate it. See {doc}`../troubleshooting` for
++administrator-controlled alternatives.
++
+ ## Choose and verify the runtime path
+ 
+ Choose a runtime directory available to `backupsvc` at boot and in scheduler tasks. For
+ example:
+ 
+ ```sh
++export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
++export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
+ ```
+ 
+@@ -63,6 +101,8 @@ virtual environment path:
+ ```sh
+ #!/bin/sh
+ set -eu
++export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
++export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
+ exec /path/to/backupsvc/venv/bin/vaultconfig agent start --background
+ ```
+@@ -72,6 +112,8 @@ from a script, argument, or environment variable. After each reboot, connect as
+ `backupsvc` and unlock manually using the same runtime directory:
+ 
+ ```sh
++export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
++export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
+ /path/to/backupsvc/venv/bin/vaultconfig agent status
+ /path/to/backupsvc/venv/bin/vaultconfig agent unlock backup
+@@ -99,12 +141,38 @@ TLSType IMAPS
+ Run the synchronization command from its scheduled task:
+ 
+ ```sh
+-/path/to/backupsvc/venv/bin/mbsync -a
++#!/bin/sh
++set -eu
++export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
++export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
++export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
++exec /path/to/backupsvc/venv/bin/mbsync -a
++```
++
++For Restic, initialize the repository once and then back up data. The repository under
++`/volume1/backup/restic` is separate from the credential vault under the account's data
++home:
++
++```sh
++export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
++export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
++export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
++/path/to/backupsvc/venv/bin/vaultconfig secret run \
++    --vault backup --agent-required \
++    --env RESTIC_PASSWORD=restic/password -- \
++    restic --repo /volume1/backup/restic init
++/path/to/backupsvc/venv/bin/vaultconfig secret run \
++    --vault backup --agent-required \
++    --env RESTIC_PASSWORD=restic/password -- \
++    restic --repo /volume1/backup/restic backup /volume1/data
+ ```
+ 
++Initialize the repository only once. Subsequent scheduled runs need the backup command.
+ For a GitHub backup program that accepts an environment variable:
+ 
+ ```sh
++export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
++export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
+ /path/to/backupsvc/venv/bin/vaultconfig secret run \
+     --vault backup --agent-required \
+@@ -116,6 +184,8 @@ For an exporter that requires a token-file path, use a runtime file only after v
+ the volatile mount:
+ 
+ ```sh
++export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
++export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+ export VAULTCONFIG_RUNTIME_DIR=/tmp/vaultconfig-backupsvc
+ /path/to/backupsvc/venv/bin/vaultconfig secret run \
+     --vault backup --agent-required \
+@@ -143,13 +213,13 @@ Test a backup using a separate restore copy, not the live vault. Run this as `ba
+ and enter the passphrase at the prompt:
+ 
+ ```sh
+-restore_dir=/volume1/private/vaultconfig/restore-check
+-mkdir -m 700 "$restore_dir"
+-cp /volume1/private/vaultconfig/backup.vault "$restore_dir/backup.vault"
++export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
++export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
++restore_dir=$(mktemp -d "$XDG_DATA_HOME/vaultconfig/restore.XXXXXX")
++cp "$XDG_DATA_HOME/vaultconfig/vaults/backup.vault" "$restore_dir/backup.vault"
+ chmod 600 "$restore_dir/backup.vault"
+-vaultconfig secret inspect --vault-file "$restore_dir/backup.vault"
+ vaultconfig secret get --vault-file "$restore_dir/backup.vault" imap/personal
+-rm -f "$restore_dir/backup.vault"
++rm -f "$restore_dir/backup.vault" "$restore_dir/.backup.vault.lock"
+ rmdir "$restore_dir"
+ ```
+ 
+diff --git a/docs/quickstart.md b/docs/quickstart.md
+index 68f7a4f..0072c90 100644
+--- a/docs/quickstart.md
++++ b/docs/quickstart.md
+@@ -1,7 +1,8 @@
+ # Quick start
+ 
+-VaultConfig has two distinct uses: managing application configuration and storing
+-application secrets. Choose the path you need, then continue to the relevant guide.
++VaultConfig manages application configuration and individual credentials. This quick
++start shows the named-vault workflow first, including passing a credential to a backup
++tool. For configuration files, continue to the configuration section below.
+ 
+ ## Install
+ 
+@@ -9,7 +10,59 @@ application secrets. Choose the path you need, then continue to the relevant gui
+ pip install vaultconfig
+ ```
+ 
+-## Manage a configuration
++## Create a named vault and back up data with Restic
++
++Create a named vault with local-agent access, then store the Restic repository password:
++
++```bash
++vaultconfig vault create backup --agent
++vaultconfig secret create --vault backup restic/password
++```
++
++VaultConfig stores the vault in the private user data directory by default and creates a
++profile automatically. The CLI prompts for the vault passphrase and secret value without
++echoing them. Do not put either value in a command argument. New passphrases require at
++least 12 characters by default. Set `--min-passphrase-length INTEGER` on `vault create`
++to use another minimum. That policy is not saved in the vault.
++
++Start the local agent and unlock the vault for the operating window:
++
++```bash
++vaultconfig agent start --background
++vaultconfig agent unlock backup --ttl 8h
++```
++
++Run Restic through VaultConfig. Restic reads its password from the environment, while
++its repository and backup-data locations remain independent of the credential vault:
++
++```bash
++# Initialize the repository once:
++vaultconfig secret run \
++  --vault backup \
++  --agent-required \
++  --env RESTIC_PASSWORD=restic/password \
++  -- restic --repo /volume1/backup/restic init
++
++# Run each backup:
++vaultconfig secret run \
++  --vault backup \
++  --agent-required \
++  --env RESTIC_PASSWORD=restic/password \
++  -- restic --repo /volume1/backup/restic backup /volume1/data
++```
++
++The secret is not printed or placed in process arguments by VaultConfig.
++`--agent-required` means the command fails if the agent or unlocked vault is
++unavailable. Keep credentials in the private user data location, not in a shared backup
++directory. Use `vaultconfig vault doctor backup` to diagnose path permissions without
++unlocking the vault. See {doc}`secrets`, {doc}`agent`, and
++{doc}`examples/synology-backup` for more detail.
++
++For an interactive run without the agent, omit `--agent-required`; VaultConfig prompts
++for the vault passphrase. Use `vaultconfig vault passwd backup` to change the
++passphrase.
++
++## Manage an application configuration
+ 
+ Create a directory, add a named TOML configuration, and read a value:
+ 
+@@ -39,33 +92,16 @@ Continue to {doc}`configuration` for schemas, obscuring, import/export, nested v
+ and environment or process use. For whole-configuration encryption, see
+ {doc}`encryption`.
+ 
+-## Store a secret
+-
+-Initialize a file vault once, then create a named secret:
+-
+-```bash
+-vaultconfig secret init --vault-file ./secrets.vault --min-passphrase-length 16
+-vaultconfig secret create --vault-file ./secrets.vault service/token
+-vaultconfig secret get --vault-file ./secrets.vault service/token
+-```
+-
+-The CLI prompts for the vault passphrase and secret value without echoing them. Do not
+-put either value in the command. Initialization refuses to overwrite an existing vault.
+-For Python applications, `FileVault` receives its passphrase from the caller and does
+-not prompt implicitly.
+-
+-The new passphrase minimum defaults to 12 characters. The option applies to the new
+-passphrase and is not stored in the vault. Repeat it with `secret passwd` to enforce the
+-same non-default policy later. The final command reports presence without disclosing the
+-value. See {doc}`secrets` and {doc}`security`.
+-
+-Continue to {doc}`secrets` to choose FileVault or KeyringVault, manage profiles, inspect
+-a vault, change a passphrase, and plan for backup or recovery. Operators who need a
+-local agent or process secret delivery can read {doc}`agent`.
+-
+ ## Next steps
+ 
+ - {doc}`configuration` for configuration formats and schemas
+ - {doc}`encryption` for complete configuration files
+-- {doc}`secrets` for individual credentials and tokens
++- {doc}`secrets` for individual credentials, vault profiles, and recovery
+ - {doc}`cli` for exact command options
++- {doc}`security` for secret-delivery boundaries
++
++The older `secret init`, `secret inspect`, and `secret passwd` lifecycle commands remain
++available for compatibility and print deprecation guidance to stderr. Prefer
++`vault create`, `vault show`, and `vault passwd` for vault lifecycle operations.
++Secret-entry commands such as `secret create`, `secret get`, and `secret run` remain the
++normal way to work with credentials.
+diff --git a/docs/secrets.md b/docs/secrets.md
+index e21a4d3..5392424 100644
+--- a/docs/secrets.md
++++ b/docs/secrets.md
+@@ -5,6 +5,50 @@ live in ordinary application configuration. `FileVault` stores named strings in
+ encrypted file. `KeyringVault` delegates storage to an accepted operating-system
+ keyring. For whole-configuration protection, see {doc}`encryption`.
+ 
++## Recommended named-vault workflow
++
++Create a profile-backed vault with the CLI instead of starting with a hand-written
++`vaults.toml` file:
++
++```bash
++vaultconfig vault create backup --agent
++vaultconfig secret create --vault backup restic/password
++```
++
++The vault is stored in the private user data directory by default. VaultConfig prompts
++for the vault passphrase and secret value without echoing either. For scheduled jobs,
++start the local agent, unlock the profile for a limited time, then deliver the
++credential to the backup program through its environment:
++
++```bash
++vaultconfig agent start --background
++vaultconfig agent unlock backup --ttl 8h
++vaultconfig secret run \
++  --vault backup \
++  --agent-required \
++  --env RESTIC_PASSWORD=restic/password \
++  -- restic --repo /volume1/backup/restic backup /volume1/data
++```
++
++Initialize the Restic repository once:
++
++```bash
++vaultconfig secret run \
++  --vault backup \
++  --agent-required \
++  --env RESTIC_PASSWORD=restic/password \
++  -- restic --repo /volume1/backup/restic init
++```
++
++Then use the backup command above for each run. Keep the vault and backup-data locations
++separate. See {doc}`quickstart` for the complete setup and {doc}`agent` for the unlock
++lifecycle.
++
++Use `vaultconfig vault add NAME --path FILE` to register an existing FileVault without
++rewriting or unlocking it. `vault list` and `vault show NAME` display profile and
++non-secret metadata. `vault doctor NAME` diagnoses path safety without a passphrase or
++permission changes, and `vault passwd NAME` changes the named vault passphrase.
++
+ ## Choose a backend
+ 
+ | Backend        | Best for                                                       | Dependency                                                   | Main boundary                                                                  |
+@@ -48,14 +92,18 @@ exist. FileVault also supports listing names and safe metadata inspection.
+ 
+ New vault passphrases must be at least 12 characters by default. The configurable
+ minimum is a caller-side rule applied to initialization and the new passphrase during a
+-change. It is not stored in the V2 vault. Repeat a non-default policy on every
+-subsequent change:
++change. It is not stored in the V2 vault. For named vaults, set and repeat a non-default
++minimum with:
+ 
+ ```bash
+-vaultconfig secret init --vault-file ./secrets.vault --min-passphrase-length 20
+-vaultconfig secret passwd --vault-file ./secrets.vault --min-passphrase-length 20
++vaultconfig vault create example --min-passphrase-length 20
++vaultconfig vault passwd example --min-passphrase-length 20
+ ```
+ 
++The `vault passwd` option applies only to the new passphrase. The legacy `secret init`
++and `secret passwd` commands retain the same option during the compatibility period and
++print deprecation guidance to stderr.
++
+ Python callers can configure the same rule explicitly:
+ 
+ ```python
+@@ -82,21 +130,47 @@ The CLI prompts without echoing the passphrase and, by default, the secret value
+ values are not accepted as positional or option arguments. For non-interactive use,
+ `--stdin` or `--fd` reads the value through an explicit input channel.
+ 
++For normal use, let VaultConfig create and register a named vault:
++
++```bash
++vaultconfig vault create backup --agent
++vaultconfig secret create --vault backup service/token
++vaultconfig secret set --vault backup service/token
++vaultconfig secret get --vault backup service/token
++vaultconfig secret list --vault backup
++vaultconfig vault show backup
++vaultconfig vault doctor backup
++vaultconfig vault passwd backup
++```
++
++`secret create` refuses to replace an existing entry; `secret set` creates or replaces
++it. `secret get` reports whether a value exists without printing it. Add `--stdout` only
++when intentionally disclosing the value to a receiving program or pipeline.
++`secret list` prints secret names. `vault show` reports validated metadata without
++unlocking or listing names. `vault doctor` checks the path without requesting a
++passphrase or changing permissions. `vault passwd` prompts for the current and confirmed
++new passphrases.
++
++`secret run` can deliver a credential to a child process without putting it in the
++command arguments. Use `--agent-required` with an unlocked profile when the child must
++not fall back to an interactive prompt. See {doc}`quickstart` for a Restic example and
++{doc}`secret-delivery` for the available delivery channels.
++
++The lifecycle commands `secret init`, `secret inspect`, and `secret passwd` remain
++available for compatibility and print deprecation guidance to stderr. Direct
++`--vault-file PATH` selection is still supported. For example, a low-level direct-file
++workflow remains:
++
+ ```bash
+ vaultconfig secret init --vault-file ./secrets.vault
+ vaultconfig secret create --vault-file ./secrets.vault service/token
+-vaultconfig secret set --vault-file ./secrets.vault service/token
+-vaultconfig secret get --vault-file ./secrets.vault service/token
+-vaultconfig secret list --vault-file ./secrets.vault
+ vaultconfig secret inspect --vault-file ./secrets.vault
+ vaultconfig secret passwd --vault-file ./secrets.vault
+ ```
+ 
+-`create` refuses to replace an existing entry; `set` replaces it. `get` reports whether
+-a value exists without printing the value. Add `--stdout` only when intentionally
+-disclosing it to a receiving program or pipeline. `list` prints names. `inspect` reports
+-validated format and KDF metadata without unlocking or listing names. `passwd` prompts
+-for the current and new passphrases.
++Prefer `vault create` or `vault add` to manage the vault lifecycle, then use
++`--vault NAME` for secret-entry commands. See {doc}`vault-profiles` for profile
++management.
+ 
+ ## Use KeyringVault
+ 
+diff --git a/docs/troubleshooting.md b/docs/troubleshooting.md
+index 08b7a0d..8c9cb36 100644
+--- a/docs/troubleshooting.md
++++ b/docs/troubleshooting.md
+@@ -24,24 +24,47 @@ or choose a new path. See {doc}`secrets`.
+ 
+ ## Vault path or permissions are unsafe
+ 
++Use `vaultconfig vault doctor NAME` for a profile or
++`vaultconfig vault doctor --path PATH` for an explicit file. The command does not ask
++for a passphrase, unlock the vault, or change permissions. `vault create` and the legacy
++`secret init` also report unsafe paths before prompting.
++
+ On POSIX systems FileVault validates the entire directory chain. The vault's containing
+ directory must be owned by the current user and have mode `0700`. Ancestor directories
+ must not be group- or world-writable unless protected by the sticky bit. A private
+-`0700` child directory is not sufficient when a higher ancestor is writable by other
+-users.
++`0700` child does not make an unsafe writable ancestor safe. Symlinked path components
++are rejected. Vault files and lock files must be regular files owned by the current user
++with mode `0600`.
++
++For example, a shared ancestor such as `/volume1/backup` with mode `0777` and no sticky
++bit is unsafe. VaultConfig reports the vault file, exact failing component, observed
++mode, and why the path is blocked. The recommended choice is to keep credentials
++separate from shared backup data and use the private default location:
++
++```text
++$XDG_DATA_HOME/vaultconfig/vaults/NAME.vault
++~/.local/share/vaultconfig/vaults/NAME.vault  (when XDG_DATA_HOME is unset)
++```
+ 
+-The error identifies the component that failed and reports its mode or owner where
+-available. Inspect every component in the resolved vault path with tools such as:
++Create a named vault there with `vaultconfig vault create NAME`. Inspect the full path
++and ownership with:
+ 
+ ```console
+ namei -l /absolute/path/to/backup.vault
+-stat -c '%A %a %u:%g %n' /path/to/ancestor /path/to/private-directory
++stat -c '%A %a %U:%G %n' /path/to/failing/component
+ ```
+ 
+-Vault files must have mode `0600` and be owned by the current user. Avoid symlinks in
+-the path. On Synology DSM, VaultConfig checks POSIX mode bits and ownership; it does not
+-interpret DSM ACLs. Do not change permissions on a shared system directory without
+-understanding its other users and services. See {doc}`security` and {doc}`secrets`.
++If the directory is intentionally shared and an administrator wants sticky-directory
++semantics, `chmod +t /path/to/shared-directory` is one possible policy choice. If the
++directory should not be writable by group or other users,
++`chmod go-w /path/to/directory` is another. These commands change the selected directory
++and may affect other users or services. Do not apply them blindly, use recursive
++permission changes, or change an existing shared ancestor just to make a vault path pass
++validation. VaultConfig never changes existing ancestors automatically.
++
++On Synology DSM, VaultConfig checks POSIX mode bits and ownership; it does not interpret
++DSM ACLs. Check both the DSM permissions and the POSIX facts before an administrator
++changes a shared folder. See {doc}`vault-profiles`, {doc}`secrets`, and {doc}`security`.
+ 
+ ## Vault changed during this unlocked session
+ 
+diff --git a/docs/vault-profiles.md b/docs/vault-profiles.md
+index fdb119c..a02c7c1 100644
+--- a/docs/vault-profiles.md
++++ b/docs/vault-profiles.md
+@@ -1,36 +1,97 @@
+ # Vault profiles
+ 
+-A vault profile selects a FileVault by name without storing passphrases or secret
+-values. Use profiles for the local agent or to avoid repeating paths. Create a private
+-`vaults.toml` file in the configuration directory:
++A vault profile gives a FileVault a stable name for CLI and local-agent use. The CLI is
++the recommended way to create and maintain profiles; routine use does not require
++editing TOML. Profiles contain paths and agent eligibility, never passphrases or secret
++values.
++
++## Manage profiles with the CLI
++
++Create a new named vault and profile:
++
++```bash
++vaultconfig vault create backup --agent
++```
++
++VaultConfig chooses the private user data location by default:
++
++```text
++$XDG_DATA_HOME/vaultconfig/vaults/backup.vault
++```
++
++If `XDG_DATA_HOME` is unset, it uses `~/.local/share/vaultconfig/vaults/backup.vault`.
++The CLI creates required VaultConfig-owned directories safely, prompts for the
++passphrase without echoing it, and writes the profile without manual TOML edits.
++`--agent` permits local-agent access; it does not unlock the vault or store its
++passphrase.
++
++Register an existing FileVault without changing its contents or passphrase:
++
++```bash
++vaultconfig vault add archive --path /home/alice/private/archive.vault --agent
++```
++
++`add` validates the existing vault metadata without unlocking it or prompting for a
++passphrase. It does not rewrite the vault. Then use the management commands:
++
++```bash
++vaultconfig vault list
++vaultconfig vault show backup
++vaultconfig vault doctor backup
++vaultconfig vault passwd backup
++```
++
++`list` reads profile metadata only. `show` reports non-secret metadata without unlocking
++or listing secret names. `doctor` checks the path and profile without prompting or
++changing filesystem permissions. `passwd` prompts for the current passphrase and a
++confirmed new passphrase. Its `--min-passphrase-length INTEGER` option applies only to
++the new passphrase and is not stored.
++
++For direct diagnostics without a profile, use
++`vaultconfig vault doctor --path /path/to/credentials.vault`. For detailed permission
++remediation, see {doc}`troubleshooting`.
++
++## Profile file location and selection
++
++The profile file is named `vaults.toml`. Its directory is selected in this order:
++
++1. explicit `--config-dir` (the profile file is `vaults.toml` inside it);
++2. `VAULTCONFIG_DIR`;
++3. `$XDG_CONFIG_HOME/vaultconfig`;
++4. `~/.config/vaultconfig`.
++
++The default encrypted vault data directory is separate from this configuration
++directory. The profile file is written as user-private metadata where supported. CLI
++updates are validated and atomic, so a failed update does not truncate an existing
++profile file.
++
++Secret commands select a profile with `--vault NAME` or use direct file selection with
++`--vault-file PATH`. When both are given, `--vault-file` takes precedence. The agent
++uses profiles to map a requested name to a FileVault path; `agent = true` is eligibility
++only. See {doc}`agent` for the unlock lifecycle.
++
++## Advanced: configure TOML manually
++
++Manual TOML is available for advanced configuration. A profile has one table with only
++`backend`, `path`, and `agent` fields:
+ 
+ ```toml
+ [backup]
+ backend = "file"
+-path = "/volume1/private/vaultconfig/backup.vault"
++path = "/home/alice/.local/share/vaultconfig/vaults/backup.vault"
+ agent = true
+ ```
+ 
+-## Schema and selection
+-
+-The only accepted fields are `backend`, `path`, and `agent`. `path` is required;
+-`backend` defaults to `"file"` and `agent` defaults to `false`. The only supported
+-backend is `file`. Profile names contain 1 to 64 ASCII characters, starting with an
+-alphanumeric character; the remainder may contain alphanumerics, `.`, `_`, and `-`.
+-`agent = true` permits agent access but does not unlock the vault.
+-
+-The `vaults.toml` directory is selected in order: explicit `--config-dir`,
+-`VAULTCONFIG_DIR`, `$XDG_CONFIG_HOME/vaultconfig`, then `~/.config/vaultconfig`.
+-Absolute paths remain absolute; relative paths are resolved relative to the profile file
+-directory. Explicit `--vault-file` wins over `--vault`.
+-
+-## Examples
++`backend` defaults to `"file"`, and `agent` defaults to `false`. FileVault is the only
++supported CLI profile backend. `KeyringVault` remains a Python API backend, not a CLI
++profile backend. Plaintext and composite keyring backends are rejected.
+ 
+-A workstation may use `path = "/home/alice/.local/share/vaultconfig/work.vault"`. A
+-dedicated service account can use `path = "/home/backupsvc/private/backup.vault"`. The
+-example above shows a Synology path. For a portable relative profile use
+-`path = "vaults/work.vault"` and protect the destination directory.
++Profile names contain 1 to 64 ASCII characters, starting with an alphanumeric character;
++the remainder may contain alphanumerics, `.`, `_`, and `-`. `path` is required. Absolute
++paths remain absolute; relative paths resolve from the directory containing
++`vaults.toml`.
+ 
+-After creating a profile, verify selection without revealing values using
+-`vaultconfig secret inspect --vault backup`. For agent access follow {doc}`agent`. If
+-profile loading fails, check {doc}`troubleshooting`.
++The vault's containing directory and ancestors must satisfy the FileVault filesystem
++policy. A private profile file does not make an unsafe vault path safe. Do not place
++credential vaults under a shared backup directory merely because it is convenient. Use
++`vault doctor` to inspect a path without unlocking it.
+diff --git a/tests/test_agent_cli.py b/tests/test_agent_cli.py
+index 341f0e8..d83dd78 100644
+--- a/tests/test_agent_cli.py
++++ b/tests/test_agent_cli.py
+@@ -1,6 +1,8 @@
+ from __future__ import annotations
+ 
++import hashlib
+ import os
++import sys
+ import time
+ from pathlib import Path
+ 
+@@ -119,3 +121,95 @@ def test_agent_status_reports_not_running_without_prompt(tmp_path: Path) -> None
+ 
+     assert result.exit_code == 1
+     assert result.output.strip() == "Agent: not running."
++
++
++@pytest.mark.skipif(os.name != "posix", reason="the agent requires POSIX sockets")
++def test_named_vault_agent_required_secret_delivery_end_to_end(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    data_home = tmp_path / "data"
++    config_home = tmp_path / "config"
++    runtime = tmp_path / "runtime"
++    monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
++    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
++    monkeypatch.setenv("VAULTCONFIG_RUNTIME_DIR", str(runtime))
++
++    runner = CliRunner()
++    created = runner.invoke(
++        main,
++        ["vault", "create", "backup", "--agent"],
++        input=f"{PASSPHRASE}\n{PASSPHRASE}\n",
++    )
++    assert created.exit_code == 0, created.output
++    assert PASSPHRASE not in created.output
++    vault_path = data_home / "vaultconfig" / "vaults" / "backup.vault"
++    assert vault_path.is_file()
++
++    secret_value = "opaque-restic-password"
++    added = runner.invoke(
++        main,
++        ["secret", "create", "--vault", "backup", "restic/password"],
++        input=f"{PASSPHRASE}\n{secret_value}\n",
++    )
++    assert added.exit_code == 0, added.output
++    assert secret_value not in added.output
++    assert FileVault(vault_path).inspect().entry_count == 1
++
++    common = ["--runtime-dir", str(runtime)]
++    start = runner.invoke(main, ["agent", "start", "--background", *common])
++    assert start.exit_code == 0, start.output
++    agent_started = True
++    digest_path = tmp_path / "credential-digest"
++    child_source = (
++        "import hashlib, os, pathlib, sys; "
++        "pathlib.Path(sys.argv[1]).write_text("
++        "hashlib.sha256(os.environ['RESTIC_PASSWORD'].encode()).hexdigest())"
++    )
++    command = [
++        "secret",
++        "run",
++        "--vault",
++        "backup",
++        "--agent-required",
++        "--env",
++        "RESTIC_PASSWORD=restic/password",
++        "--",
++        sys.executable,
++        "-c",
++        child_source,
++        str(digest_path),
++    ]
++
++    try:
++        locked = runner.invoke(main, command)
++        assert locked.exit_code != 0
++        assert "vault is locked" in locked.output
++        assert "Vault passphrase" not in locked.output
++        assert not digest_path.exists()
++
++        unlock = runner.invoke(
++            main,
++            ["agent", "unlock", "backup", *common],
++            input=f"{PASSPHRASE}\n",
++        )
++        assert unlock.exit_code == 0, unlock.output
++        assert PASSPHRASE not in unlock.output
++
++        delivered = runner.invoke(main, command)
++        assert delivered.exit_code == 0, delivered.output
++        assert secret_value not in delivered.output
++        assert (
++            digest_path.read_text(encoding="utf-8")
++            == hashlib.sha256(secret_value.encode()).hexdigest()
++        )
++
++        digest_path.unlink()
++        lock = runner.invoke(main, ["agent", "lock", *common])
++        assert lock.exit_code == 0, lock.output
++        locked_again = runner.invoke(main, command)
++        assert locked_again.exit_code != 0
++        assert "vault is locked" in locked_again.output
++        assert not digest_path.exists()
++    finally:
++        if agent_started:
++            runner.invoke(main, ["agent", "stop", *common])
+diff --git a/tests/test_secret_cli.py b/tests/test_secret_cli.py
+index c9c6b49..8778a5a 100644
+--- a/tests/test_secret_cli.py
++++ b/tests/test_secret_cli.py
+@@ -444,3 +444,30 @@ def test_passwd_policy_and_non_persistence(tmp_path: Path) -> None:
+ 
+     with pytest.raises(VaultError), FileVault(path).open(old):
+         pass
++
++
++@pytest.mark.parametrize("command", ["init", "inspect", "passwd"])
++def test_legacy_vault_lifecycle_commands_warn_on_stderr(
++    tmp_path: Path,
++    command: str,
++) -> None:
++    path = tmp_path / "vault.vault"
++    new_passphrase = "a new sufficiently long passphrase"
++    if command != "init":
++        FileVault(path).initialize(PASSPHRASE)
++
++    args = ["secret", command, "--vault-file", str(path)]
++    input_value = None
++    if command == "init":
++        input_value = f"{PASSPHRASE}\n{PASSPHRASE}\n"
++    elif command == "passwd":
++        input_value = f"{PASSPHRASE}\n{new_passphrase}\n{new_passphrase}\n"
++
++    result = CliRunner().invoke(main, args, input=input_value)
++
++    assert result.exit_code == 0, result.output
++    assert f"Warning: `vaultconfig secret {command}` is deprecated." in result.stderr
++    assert "vaultconfig vault" in result.stderr
++    assert "deprecated" not in result.stdout
++    assert PASSPHRASE not in result.output
++    assert new_passphrase not in result.output
+diff --git a/tests/test_secrets_file.py b/tests/test_secrets_file.py
+index 6318aa2..10b82e0 100644
+--- a/tests/test_secrets_file.py
++++ b/tests/test_secrets_file.py
+@@ -21,6 +21,7 @@ from vaultconfig.secrets import (
+     VaultPassphrasePolicyError,
+     VaultPermissionError,
+     VaultUnlockError,
++    diagnose_vault_path,
+ )
+ from vaultconfig.secrets.crypto import (
+     DEFAULT_MEMLIMIT_BYTES,
+@@ -761,3 +762,45 @@ def test_file_vault_create_secret_does_not_overwrite_concurrent_creation(
+ 
+     with vault.open(PASSPHRASE) as store:
+         assert store.get_secret("shared") == "second-value"
++
++
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++def test_diagnose_vault_path_reports_safe_missing_file_without_creating_it(
++    tmp_path: Path,
++) -> None:
++    private = tmp_path / "private"
++    private.mkdir(mode=0o700)
++    private.chmod(0o700)
++    path = private / "credentials.vault"
++
++    diagnostic = diagnose_vault_path(path)
++
++    assert diagnostic.ok
++    assert diagnostic.target == path
++    assert diagnostic.file_exists is False
++    assert diagnostic.lock_exists is False
++    assert not path.exists()
++    assert not (private / ".credentials.vault.lock").exists()
++
++
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++def test_diagnose_vault_path_reports_shared_ancestor_facts_without_creating_it(
++    tmp_path: Path,
++) -> None:
++    shared = tmp_path / "shared"
++    shared.mkdir()
++    shared.chmod(0o770)
++    private = shared / "private"
++    private.mkdir(mode=0o700)
++    private.chmod(0o700)
++    path = private / "credentials.vault"
++
++    diagnostic = diagnose_vault_path(path)
++
++    assert not diagnostic.ok
++    assert diagnostic.reason == "shared-writable-ancestor"
++    assert diagnostic.failing_component == shared
++    assert diagnostic.mode == 0o770
++    assert diagnostic.target == path
++    assert not path.exists()
++    assert not (private / ".credentials.vault.lock").exists()
+diff --git a/tests/test_vault_cli.py b/tests/test_vault_cli.py
+new file mode 100644
+index 0000000..ae1be19
+--- /dev/null
++++ b/tests/test_vault_cli.py
+@@ -0,0 +1,402 @@
++from __future__ import annotations
++
++import os
++import stat
++from pathlib import Path
++
++import pytest
++from click.testing import CliRunner
++
++from vaultconfig.cli import main
++from vaultconfig.secrets import FileVault, VaultUnlockError
++from vaultconfig.vault_profiles import (
++    VaultProfile,
++    VaultProfileError,
++    load_vault_profiles,
++    save_vault_profile,
++)
++
++PASSPHRASE = "a sufficiently long passphrase"
++
++
++def test_vault_create_uses_private_default_path_and_saves_agent_profile(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    data_home = tmp_path / "data"
++    config_dir = tmp_path / "config"
++    monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
++    target = data_home / "vaultconfig" / "vaults" / "backup.vault"
++
++    result = CliRunner().invoke(
++        main,
++        ["vault", "create", "backup", "--agent", "--config-dir", str(config_dir)],
++        input=f"{PASSPHRASE}\n{PASSPHRASE}\n",
++    )
++
++    assert result.exit_code == 0, result.output
++    assert 'Created vault "backup".' in result.output
++    assert str(target) in result.output
++    assert "vaultconfig secret create --vault backup github/token" in result.output
++    assert PASSPHRASE not in result.output
++    assert target.is_file()
++    profiles_path = config_dir / "vaults.toml"
++    assert load_vault_profiles(profiles_path)["backup"].agent is True
++    assert FileVault(target).inspect().entry_count == 0
++    if os.name == "posix":
++        assert stat.S_IMODE(target.stat().st_mode) == 0o600
++        assert stat.S_IMODE(target.parent.stat().st_mode) == 0o700
++        assert stat.S_IMODE(profiles_path.stat().st_mode) == 0o600
++
++
++def test_vault_create_rejects_duplicate_profile_before_prompt(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    config_dir = tmp_path / "config"
++    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
++    runner = CliRunner()
++    first = runner.invoke(
++        main,
++        ["vault", "create", "backup", "--config-dir", str(config_dir)],
++        input=f"{PASSPHRASE}\n{PASSPHRASE}\n",
++    )
++    assert first.exit_code == 0, first.output
++
++    duplicate = runner.invoke(
++        main,
++        ["vault", "create", "backup", "--config-dir", str(config_dir)],
++    )
++
++    assert duplicate.exit_code != 0
++    assert "vault profile already exists" in duplicate.output
++    assert "Vault passphrase" not in duplicate.output
++
++
++def test_vault_create_rejects_existing_file_before_prompt(tmp_path: Path) -> None:
++    config_dir = tmp_path / "config"
++    existing = tmp_path / "existing.vault"
++    FileVault(existing).initialize(PASSPHRASE)
++    original = existing.read_bytes()
++
++    result = CliRunner().invoke(
++        main,
++        [
++            "vault",
++            "create",
++            "backup",
++            "--path",
++            str(existing),
++            "--config-dir",
++            str(config_dir),
++        ],
++    )
++
++    assert result.exit_code != 0
++    assert "vault file already exists" in result.output
++    assert "Vault passphrase" not in result.output
++    assert existing.read_bytes() == original
++
++
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++def test_vault_create_rejects_unsafe_path_before_prompt(tmp_path: Path) -> None:
++    shared = tmp_path / "shared"
++    shared.mkdir()
++    shared.chmod(0o777)
++    private = shared / "private"
++    private.mkdir(mode=0o700)
++    private.chmod(0o700)
++    target = private / "backup.vault"
++
++    result = CliRunner().invoke(
++        main,
++        [
++            "vault",
++            "create",
++            "backup",
++            "--path",
++            str(target),
++            "--config-dir",
++            str(tmp_path / "config"),
++        ],
++    )
++
++    assert result.exit_code != 0
++    assert "Vault passphrase" not in result.output
++    assert "writable shared directory" in result.output
++    assert not target.exists()
++
++
++def test_vault_create_rolls_back_new_file_if_profile_save_fails(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    config_dir = tmp_path / "config"
++    private = tmp_path / "private"
++    private.mkdir(mode=0o700)
++    private.chmod(0o700)
++    target = private / "backup.vault"
++    sentinel = private / "unrelated"
++    sentinel.write_text("keep", encoding="utf-8")
++
++    def fail_save(*args: object, **kwargs: object) -> None:
++        raise VaultProfileError("simulated profile persistence failure")
++
++    monkeypatch.setattr("vaultconfig.vault_cli.save_vault_profile", fail_save)
++    result = CliRunner().invoke(
++        main,
++        [
++            "vault",
++            "create",
++            "backup",
++            "--path",
++            str(target),
++            "--config-dir",
++            str(config_dir),
++        ],
++        input=f"{PASSPHRASE}\n{PASSPHRASE}\n",
++    )
++
++    assert result.exit_code != 0
++    assert "simulated profile persistence failure" in result.output
++    assert "New vault file was rolled back" in result.output
++    assert not target.exists()
++    assert not (config_dir / "vaults.toml").exists()
++    assert sentinel.read_text(encoding="utf-8") == "keep"
++
++
++def test_vault_add_registers_existing_vault_without_mutating_it(tmp_path: Path) -> None:
++    vault_path = tmp_path / "existing.vault"
++    vault = FileVault(vault_path)
++    vault.initialize(PASSPHRASE)
++    with vault.open(PASSPHRASE) as store:
++        store.create_secret("github/token", "private-token")
++    original = vault_path.read_bytes()
++    config_dir = tmp_path / "config"
++
++    result = CliRunner().invoke(
++        main,
++        [
++            "vault",
++            "add",
++            "backup",
++            "--path",
++            str(vault_path),
++            "--agent",
++            "--config-dir",
++            str(config_dir),
++        ],
++    )
++
++    assert result.exit_code == 0, result.output
++    assert 'Registered existing vault "backup".' in result.output
++    assert "Vault passphrase" not in result.output
++    assert "private-token" not in result.output
++    assert load_vault_profiles(config_dir / "vaults.toml")["backup"].agent is True
++    assert vault_path.read_bytes() == original
++
++
++def test_vault_add_rejects_invalid_vault_without_creating_profile(
++    tmp_path: Path,
++) -> None:
++    vault_path = tmp_path / "invalid.vault"
++    vault_path.write_text("not a vault", encoding="utf-8")
++    config_dir = tmp_path / "config"
++
++    result = CliRunner().invoke(
++        main,
++        [
++            "vault",
++            "add",
++            "backup",
++            "--path",
++            str(vault_path),
++            "--config-dir",
++            str(config_dir),
++        ],
++    )
++
++    assert result.exit_code != 0
++    assert "Vault passphrase" not in result.output
++    assert not (config_dir / "vaults.toml").exists()
++
++
++def test_vault_list_shows_profiles_without_opening_vaults(tmp_path: Path) -> None:
++    config_dir = tmp_path / "config"
++    profiles_path = config_dir / "vaults.toml"
++    save_vault_profile(
++        profiles_path,
++        VaultProfile("backup", "file", tmp_path / "not-created.vault", True),
++    )
++
++    result = CliRunner().invoke(
++        main, ["vault", "list", "--config-dir", str(config_dir)]
++    )
++
++    assert result.exit_code == 0, result.output
++    assert "NAME\tAGENT\tFILE" in result.output
++    assert "backup\tyes\t" in result.output
++    assert "not-created.vault" in result.output
++    assert "Vault passphrase" not in result.output
++
++
++def test_vault_show_displays_metadata_without_secret_names_or_values(
++    tmp_path: Path,
++) -> None:
++    config_dir = tmp_path / "config"
++    vault_path = tmp_path / "backup.vault"
++    vault = FileVault(vault_path)
++    vault.initialize(PASSPHRASE)
++    with vault.open(PASSPHRASE) as store:
++        store.create_secret("private/name", "private-value")
++    save_vault_profile(
++        config_dir / "vaults.toml",
++        VaultProfile("backup", "file", vault_path, True),
++    )
++
++    result = CliRunner().invoke(
++        main, ["vault", "show", "backup", "--config-dir", str(config_dir)]
++    )
++
++    assert result.exit_code == 0, result.output
++    assert "Name: backup" in result.output
++    assert "Agent access: enabled" in result.output
++    assert "File exists: yes" in result.output
++    assert "Path safety: ok" in result.output
++    assert "Entries: 1" in result.output
++    assert "private/name" not in result.output
++    assert "private-value" not in result.output
++    assert "Vault passphrase" not in result.output
++
++
++def test_vault_show_reports_missing_file_without_prompting(tmp_path: Path) -> None:
++    config_dir = tmp_path / "config"
++    save_vault_profile(
++        config_dir / "vaults.toml",
++        VaultProfile("backup", "file", tmp_path / "missing.vault", False),
++    )
++
++    result = CliRunner().invoke(
++        main, ["vault", "show", "backup", "--config-dir", str(config_dir)]
++    )
++
++    assert result.exit_code == 0, result.output
++    assert "File exists: no" in result.output
++    assert "Vault passphrase" not in result.output
++
++
++def test_vault_doctor_reports_safe_profile_path_without_unlocking(
++    tmp_path: Path,
++) -> None:
++    config_dir = tmp_path / "config"
++    vault_path = tmp_path / "backup.vault"
++    vault = FileVault(vault_path)
++    vault.initialize(PASSPHRASE)
++    with vault.open(PASSPHRASE) as store:
++        store.set_secret("private/name", "private-value")
++    save_vault_profile(
++        config_dir / "vaults.toml",
++        VaultProfile("backup", "file", vault_path, True),
++    )
++
++    result = CliRunner().invoke(
++        main, ["vault", "doctor", "backup", "--config-dir", str(config_dir)]
++    )
++
++    assert result.exit_code == 0, result.output
++    assert "Vault path is safe." in result.output
++    assert "File exists: yes" in result.output
++    assert "Lock file exists: yes" in result.output
++    assert "Vault passphrase" not in result.output
++    assert PASSPHRASE not in result.output
++    assert "private/name" not in result.output
++    assert "private-value" not in result.output
++
++
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++def test_vault_doctor_explains_shared_path_without_changing_permissions(
++    tmp_path: Path,
++) -> None:
++    shared = tmp_path / "shared"
++    shared.mkdir()
++    shared.chmod(0o770)
++    private = shared / "private"
++    private.mkdir(mode=0o700)
++    private.chmod(0o700)
++    path = private / "backup.vault"
++
++    result = CliRunner().invoke(main, ["vault", "doctor", "--path", str(path)])
++
++    assert result.exit_code != 0
++    assert str(shared) in result.output
++    assert "writable by group or others" in result.output
++    assert "sticky bit" in result.output
++    assert "mode 0770" in result.output
++    assert "vaultconfig vault create backup --agent" in result.output
++    assert "Default vault location:" in result.output
++    assert "A private 0700 directory below it" in result.output
++    assert "chmod +t" in result.output
++    assert "Vault passphrase" not in result.output
++    assert stat.S_IMODE(shared.stat().st_mode) == 0o770
++    assert not path.exists()
++    assert not (private / ".backup.vault.lock").exists()
++
++
++def test_vault_passwd_changes_named_vault_passphrase_without_disclosure(
++    tmp_path: Path,
++) -> None:
++    config_dir = tmp_path / "config"
++    vault_path = tmp_path / "backup.vault"
++    vault = FileVault(vault_path)
++    vault.initialize(PASSPHRASE)
++    with vault.open(PASSPHRASE) as store:
++        store.set_secret("token", "preserved-value")
++    save_vault_profile(
++        config_dir / "vaults.toml",
++        VaultProfile("backup", "file", vault_path, True),
++    )
++    new_passphrase = "a new sufficiently long passphrase"
++
++    result = CliRunner().invoke(
++        main,
++        [
++            "vault",
++            "passwd",
++            "backup",
++            "--config-dir",
++            str(config_dir),
++            "--min-passphrase-length",
++            "10",
++        ],
++        input=f"{PASSPHRASE}\n{new_passphrase}\n{new_passphrase}\n",
++    )
++
++    assert result.exit_code == 0, result.output
++    assert "Vault passphrase changed." in result.output
++    assert PASSPHRASE not in result.output
++    assert new_passphrase not in result.output
++    with pytest.raises(VaultUnlockError), vault.open(PASSPHRASE):
++        pass
++    with vault.open(new_passphrase) as store:
++        assert store.get_secret("token") == "preserved-value"
++
++
++def test_vault_passwd_enforces_new_passphrase_policy(tmp_path: Path) -> None:
++    config_dir = tmp_path / "config"
++    vault_path = tmp_path / "backup.vault"
++    vault = FileVault(vault_path)
++    vault.initialize(PASSPHRASE)
++    save_vault_profile(
++        config_dir / "vaults.toml",
++        VaultProfile("backup", "file", vault_path, False),
++    )
++
++    result = CliRunner().invoke(
++        main,
++        ["vault", "passwd", "backup", "--config-dir", str(config_dir)],
++        input=f"{PASSPHRASE}\nshort\nshort\n",
++    )
++
++    assert result.exit_code != 0
++    assert "at least 12 characters" in result.output
++    assert PASSPHRASE not in result.output
++    assert "short" not in result.output
++    with vault.open(PASSPHRASE):
++        pass
+diff --git a/tests/test_vault_profiles.py b/tests/test_vault_profiles.py
+index ec320d9..8028636 100644
+--- a/tests/test_vault_profiles.py
++++ b/tests/test_vault_profiles.py
+@@ -1,14 +1,22 @@
+ from __future__ import annotations
+ 
++import os
++import stat
+ from pathlib import Path
+ 
+ import pytest
+ 
+ from vaultconfig.vault_profiles import (
++    VaultProfile,
+     VaultProfileError,
+     default_profiles_path,
++    default_vault_data_dir,
++    default_vault_path,
++    list_vault_profiles,
+     load_vault_profiles,
+     resolve_vault_path,
++    save_vault_profile,
++    validate_profile_name,
+ )
+ 
+ 
+@@ -96,3 +104,103 @@ def test_missing_profile_and_missing_profile_argument_are_clear(tmp_path: Path)
+         resolve_vault_path(profile_name="other", profiles_path=profiles_path)
+     with pytest.raises(VaultProfileError, match="path or profile"):
+         resolve_vault_path()
++
++
++def test_default_vault_location_uses_xdg_then_home_fallback(
++    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    xdg_data_home = tmp_path / "xdg-data"
++    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_data_home))
++    assert default_vault_data_dir() == xdg_data_home / "vaultconfig" / "vaults"
++    assert default_vault_path("backup") == (
++        xdg_data_home / "vaultconfig" / "vaults" / "backup.vault"
++    )
++
++    monkeypatch.delenv("XDG_DATA_HOME")
++    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
++    assert default_vault_data_dir() == (
++        tmp_path / "home" / ".local" / "share" / "vaultconfig" / "vaults"
++    )
++
++
++@pytest.mark.parametrize("name", ["", ".", "../backup", "bad/name", "ümlaut"])
++def test_profile_name_validation_rejects_unsafe_names(name: str) -> None:
++    with pytest.raises(VaultProfileError, match="name is invalid"):
++        validate_profile_name(name)
++
++
++def test_profile_store_writes_deterministic_private_toml(tmp_path: Path) -> None:
++    profiles_path = tmp_path / "config" / "vaults.toml"
++    backup = VaultProfile("backup", "file", tmp_path / "backup.vault", True)
++
++    assert list_vault_profiles(profiles_path) == {}
++    save_vault_profile(profiles_path, backup)
++
++    profiles = load_vault_profiles(profiles_path)
++    assert profiles == {"backup": backup}
++    assert profiles_path.read_text(encoding="utf-8") == (
++        f"[backup]\n"
++        f'backend = "file"\n'
++        f'path = "{tmp_path / "backup.vault"}"\n'
++        f"agent = true\n"
++    )
++    if os.name == "posix":
++        assert stat.S_IMODE(profiles_path.stat().st_mode) == 0o600
++        assert stat.S_IMODE(profiles_path.parent.stat().st_mode) == 0o700
++
++
++def test_profile_store_requires_explicit_replacement(tmp_path: Path) -> None:
++    profiles_path = tmp_path / "vaults.toml"
++    first = VaultProfile("backup", "file", tmp_path / "first.vault", False)
++    replacement = VaultProfile("backup", "file", tmp_path / "replacement.vault", True)
++    save_vault_profile(profiles_path, first)
++    original = profiles_path.read_bytes()
++
++    with pytest.raises(VaultProfileError, match="already exists"):
++        save_vault_profile(profiles_path, replacement)
++    assert profiles_path.read_bytes() == original
++
++    save_vault_profile(profiles_path, replacement, replace=True)
++    assert load_vault_profiles(profiles_path)["backup"] == replacement
++
++
++def test_failed_profile_replace_preserves_existing_file(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    profiles_path = tmp_path / "vaults.toml"
++    original_profile = VaultProfile("backup", "file", tmp_path / "first.vault", False)
++    save_vault_profile(profiles_path, original_profile)
++    original = profiles_path.read_bytes()
++
++    def fail_replace(
++        source: str | os.PathLike[str], target: str | os.PathLike[str]
++    ) -> None:
++        raise OSError("simulated replace failure")
++
++    monkeypatch.setattr("vaultconfig.vault_profiles.os.replace", fail_replace)
++    with pytest.raises(VaultProfileError, match="could not be written"):
++        save_vault_profile(
++            profiles_path,
++            VaultProfile("backup", "file", tmp_path / "replacement.vault", True),
++            replace=True,
++        )
++
++    assert profiles_path.read_bytes() == original
++    assert list(tmp_path.glob(".vaults.toml.*.tmp")) == []
++
++
++@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
++def test_profile_store_rejects_writable_shared_ancestor(tmp_path: Path) -> None:
++    shared = tmp_path / "shared"
++    shared.mkdir()
++    shared.chmod(0o777)
++    private = shared / "private"
++    private.mkdir(mode=0o700)
++    private.chmod(0o700)
++
++    with pytest.raises(VaultProfileError, match="writable ancestor"):
++        save_vault_profile(
++            private / "vaults.toml",
++            VaultProfile("backup", "file", private / "backup.vault", False),
++        )
++    assert not (private / "vaults.toml").exists()
+diff --git a/vaultconfig/cli.py b/vaultconfig/cli.py
+index ed69a76..bee3e39 100644
+--- a/vaultconfig/cli.py
++++ b/vaultconfig/cli.py
+@@ -31,6 +31,7 @@ from vaultconfig.formats import (
+ )
+ from vaultconfig.io import dump_mapping, load_mapping_file
+ from vaultconfig.secret_cli import secret_cli
++from vaultconfig.vault_cli import vault_cli
+ 
+ console = Console()
+ 
+@@ -88,6 +89,7 @@ def main() -> None:
+ 
+ 
+ main.add_command(secret_cli)
++main.add_command(vault_cli)
+ main.add_command(agent_cli)
+ 
+ 
+diff --git a/vaultconfig/secret_cli.py b/vaultconfig/secret_cli.py
+index a39a697..fbcfcce 100644
+--- a/vaultconfig/secret_cli.py
++++ b/vaultconfig/secret_cli.py
+@@ -33,6 +33,7 @@ from vaultconfig.secrets import (
+ )
+ from vaultconfig.secrets.envelope import MAX_PLAINTEXT_SIZE
+ from vaultconfig.secrets.fileio import validate_vault_directory
++from vaultconfig.vault_diagnostics import format_vault_permission_error
+ from vaultconfig.vault_profiles import (
+     VaultProfileError,
+     default_profiles_path,
+@@ -133,139 +134,7 @@ def _selected_profile_name(
+ 
+ 
+ def _format_vault_permission_error(error: VaultPermissionError) -> str:
+-    path = None if error.path is None else str(error.path)
+-    mode = None if error.mode is None else f"{error.mode:04o}"
+-    current_uid = os.geteuid() if hasattr(os, "geteuid") else None
+-
+-    if error.reason == "shared-writable-ancestor":
+-        lines = [
+-            "vault path is unsafe: an ancestor directory is writable by group or others"
+-        ]
+-        if path is not None:
+-            lines.append(f"Directory: {path}")
+-        if mode is not None:
+-            lines.append(f"Mode: {mode}")
+-        lines.extend(
+-            [
+-                (
+-                    "Problem: group/other write bits are set and the sticky bit is not "
+-                    "set."
+-                ),
+-                (
+-                    "Required: vault path ancestors must not be writable by other users"
+-                    " unless protected by the sticky bit."
+-                ),
+-                (
+-                    "Hint: choose a vault location with a safe ancestor chain."
+-                    " A private 0700 child directory alone does not make"
+-                    " a writable ancestor safe."
+-                ),
+-            ]
+-        )
+-        return "\n".join(lines)
+-
+-    if error.reason == "private-directory-required":
+-        wrong_owner = (
+-            error.owner_uid is not None
+-            and current_uid is not None
+-            and error.owner_uid != current_uid
+-        )
+-        headline = (
+-            "vault directory is owned by another user"
+-            if wrong_owner
+-            else "vault directory is not private"
+-        )
+-        lines = [headline]
+-        if path is not None:
+-            lines.append(f"Directory: {path}")
+-        if mode is not None:
+-            lines.append(f"Mode: {mode}")
+-        if error.owner_uid is not None:
+-            lines.append(f"Owner UID: {error.owner_uid}")
+-        if current_uid is not None:
+-            lines.append(f"Current UID: {current_uid}")
+-        lines.append(
+-            "Required: the vault's containing directory must be owned by the current "
+-            "user and have mode 0700."
+-        )
+-        lines.append(
+-            "Hint: use a dedicated private directory. Do not change permissions on a "
+-            "shared system directory without understanding its other users."
+-        )
+-        return "\n".join(lines)
+-
+-    if error.reason in {"unsafe-directory-component", "not-directory"}:
+-        symlink = error.reason == "unsafe-directory-component"
+-        lines = [
+-            "vault path is unsafe: a path component is a symlink"
+-            if symlink
+-            else "vault path is unsafe: a path component is not a directory"
+-        ]
+-        if path is not None:
+-            lines.append(f"Directory: {path}")
+-        lines.append(
+-            "Required: FileVault paths must not contain symlinked or non-directory "
+-            "components."
+-        )
+-        if symlink:
+-            lines.append("Hint: use the real directory path instead of a symlink.")
+-        return "\n".join(lines)
+-
+-    if error.reason in {"file-mode", "lock-mode"}:
+-        lock_file = error.reason == "lock-mode"
+-        lines = [
+-            "vault lock file permissions are unsafe"
+-            if lock_file
+-            else "vault file permissions are unsafe"
+-        ]
+-        if path is not None:
+-            lines.append(f"{'Lock file' if lock_file else 'File'}: {path}")
+-        if mode is not None:
+-            lines.append(f"Mode: {mode}")
+-        lines.append(
+-            "Required: existing lock files must have mode 0600."
+-            if lock_file
+-            else "Required: existing FileVault files must have mode 0600."
+-        )
+-        return "\n".join(lines)
+-
+-    if error.reason in {"file-owner", "lock-owner"}:
+-        lock_file = error.reason == "lock-owner"
+-        lines = [
+-            "vault lock file is owned by another user"
+-            if lock_file
+-            else "vault file is owned by another user"
+-        ]
+-        if path is not None:
+-            lines.append(f"{'Lock file' if lock_file else 'File'}: {path}")
+-        if error.owner_uid is not None:
+-            lines.append(f"Owner UID: {error.owner_uid}")
+-        if current_uid is not None:
+-            lines.append(f"Current UID: {current_uid}")
+-        lines.append(
+-            "Required: the vault lock file must be owned by the current user."
+-            if lock_file
+-            else "Required: the vault file must be owned by the current user."
+-        )
+-        return "\n".join(lines)
+-
+-    messages: dict[str | None, str] = {
+-        "invalid-path": "vault path is invalid",
+-        "directory-unavailable": "vault directory is unavailable",
+-        "file-unavailable": "vault file is unavailable",
+-        "file-not-regular": "vault path is not a regular file",
+-        "file-access": "vault file is not safely accessible",
+-        "file-write": "vault file is not safely writable",
+-        "lock-access": "vault lock is not safely accessible",
+-        "lock-not-regular": "vault lock is not a regular file",
+-    }
+-    message = messages.get(error.reason, "vault filesystem permissions are unsafe")
+-    if path is None:
+-        return message
+-    label = "Directory" if error.reason == "directory-unavailable" else "File"
+-    if error.reason in {"lock-access", "lock-not-regular"}:
+-        label = "Lock file"
+-    return f"{message}\n{label}: {path}"
++    return format_vault_permission_error(error)
+ 
+ 
+ def _error(error: Exception) -> click.ClickException:
+@@ -278,6 +147,11 @@ def _error(error: Exception) -> click.ClickException:
+     return click.ClickException("secret operation failed")
+ 
+ 
++def _warn_deprecated_lifecycle_command(command: str, guidance: str) -> None:
++    click.echo(f"Warning: `vaultconfig secret {command}` is deprecated.", err=True)
++    click.echo(guidance, err=True)
++
++
+ def _prompt_passphrase(*, confirm: bool = False) -> str:
+     return click.prompt(
+         "Vault passphrase",
+@@ -556,6 +430,12 @@ def init_secret(
+     min_passphrase_length: int,
+ ) -> None:
+     """Initialize an empty encrypted vault."""
++    _warn_deprecated_lifecycle_command(
++        "init",
++        "`vaultconfig vault create NAME` creates a named vault; "
++        "`vaultconfig vault add NAME --path PATH` registers an existing vault.\n"
++        "`--vault-file` remains supported for direct-file operations.",
++    )
+     try:
+         path = _resolve_path(ctx, vault_name, vault_file, config_dir)
+         vault = _file_vault_with_passphrase_policy(path, min_passphrase_length)
+@@ -915,6 +795,12 @@ def inspect_vault(
+     config_dir: Path | None,
+ ) -> None:
+     """Inspect vault metadata without unlocking or listing secret names."""
++    _warn_deprecated_lifecycle_command(
++        "inspect",
++        "Use `vaultconfig vault show NAME` for profile-backed vaults.\n"
++        "`vaultconfig secret inspect --vault-file PATH` remains "
++        "available for direct files.",
++    )
+     try:
+         info = FileVault(
+             _resolve_path(ctx, vault_name, vault_file, config_dir)
+@@ -940,6 +826,12 @@ def change_vault_passphrase(
+     min_passphrase_length: int,
+ ) -> None:
+     """Change the encrypted vault passphrase."""
++    _warn_deprecated_lifecycle_command(
++        "passwd",
++        "Use `vaultconfig vault passwd NAME` for profile-backed vaults.\n"
++        "`vaultconfig secret passwd --vault-file PATH` remains "
++        "available for direct files.",
++    )
+     try:
+         path = _resolve_path(ctx, vault_name, vault_file, config_dir)
+         vault = _file_vault_with_passphrase_policy(path, min_passphrase_length)
+diff --git a/vaultconfig/secrets/__init__.py b/vaultconfig/secrets/__init__.py
+index c72feb6..d229ae0 100644
+--- a/vaultconfig/secrets/__init__.py
++++ b/vaultconfig/secrets/__init__.py
+@@ -8,6 +8,7 @@ from .api import (
+ from .crypto import DEFAULT_MIN_PASSPHRASE_LENGTH
+ from .encrypted_file import FileVault
+ from .keyring_store import KeyringVault
++from .fileio import VaultPathDiagnostic, diagnose_vault_path
+ from .errors import (
+     SecretExistsError,
+     SecretNotFoundError,
+@@ -38,6 +39,8 @@ __all__ = [
+     "VaultFormatError",
+     "VaultLockedError",
+     "VaultPassphrasePolicyError",
++    "VaultPathDiagnostic",
+     "VaultPermissionError",
+     "VaultUnlockError",
++    "diagnose_vault_path",
+ ]
+diff --git a/vaultconfig/secrets/fileio.py b/vaultconfig/secrets/fileio.py
+index cf1ccbe..5bd09b4 100644
+--- a/vaultconfig/secrets/fileio.py
++++ b/vaultconfig/secrets/fileio.py
+@@ -6,6 +6,7 @@ import stat
+ import tempfile
+ from collections.abc import Iterator
+ from contextlib import contextmanager
++from dataclasses import dataclass
+ from pathlib import Path
+ 
+ from .envelope import MAX_ENVELOPE_SIZE
+@@ -204,6 +205,48 @@ def vault_file_exists(path: str | os.PathLike[str]) -> bool:
+     return _existing_file(target) is not None
+ 
+ 
++@dataclass(frozen=True, slots=True)
++class VaultPathDiagnostic:
++    """Non-secret filesystem facts from the FileVault path policy."""
++
++    target: Path
++    ok: bool
++    reason: str | None = None
++    failing_component: Path | None = None
++    mode: int | None = None
++    owner_uid: int | None = None
++    current_uid: int | None = None
++    file_exists: bool = False
++    lock_exists: bool = False
++
++
++def diagnose_vault_path(path: str | os.PathLike[str]) -> VaultPathDiagnostic:
++    """Check a vault path without creating files or requesting a passphrase."""
++    target = vault_path(path)
++    current_uid = os.geteuid() if hasattr(os, "geteuid") else None
++    try:
++        _check_directory(target, create=False)
++        file_exists = _existing_file(target) is not None
++        lock_exists = _existing_file(_lock_file_path(target), lock=True) is not None
++    except VaultPermissionError as error:
++        return VaultPathDiagnostic(
++            target=target,
++            ok=False,
++            reason=error.reason,
++            failing_component=error.path,
++            mode=error.mode,
++            owner_uid=error.owner_uid,
++            current_uid=current_uid,
++        )
++    return VaultPathDiagnostic(
++        target=target,
++        ok=True,
++        current_uid=current_uid,
++        file_exists=file_exists,
++        lock_exists=lock_exists,
++    )
++
++
+ def read_vault_file(path: str | os.PathLike[str]) -> bytes:
+     target = vault_path(path)
+     _check_directory(target, create=False)
+diff --git a/vaultconfig/vault_cli.py b/vaultconfig/vault_cli.py
+new file mode 100644
+index 0000000..b0c99a9
+--- /dev/null
++++ b/vaultconfig/vault_cli.py
+@@ -0,0 +1,366 @@
++"""Commands for creating and managing named FileVaults."""
++
++from __future__ import annotations
++
++import os
++import stat
++from pathlib import Path
++
++import click
++
++from vaultconfig.secrets import (
++    DEFAULT_MIN_PASSPHRASE_LENGTH,
++    FileVault,
++    VaultError,
++    VaultPermissionError,
++)
++from vaultconfig.secrets.fileio import (
++    VaultPathDiagnostic,
++    diagnose_vault_path,
++    validate_vault_directory,
++    vault_file_exists,
++)
++from vaultconfig.vault_diagnostics import (
++    format_vault_path_diagnostic,
++    format_vault_permission_error,
++)
++from vaultconfig.vault_profiles import (
++    VaultProfile,
++    VaultProfileError,
++    default_profiles_path,
++    default_vault_path,
++    list_vault_profiles,
++    save_vault_profile,
++    validate_profile_name,
++    validate_vault_profile_destination,
++)
++
++
++@click.group(name="vault")
++def vault_cli() -> None:
++    """Create, inspect, and diagnose named secret vaults."""
++
++
++def _command_error(
++    error: Exception,
++    *,
++    target_path: Path | None = None,
++    profile_name: str | None = None,
++) -> click.ClickException:
++    if isinstance(error, VaultPermissionError):
++        message = format_vault_permission_error(
++            error, target_path=target_path, profile_name=profile_name
++        )
++        return click.ClickException(message)
++    return click.ClickException(str(error))
++
++
++def _remove_created_vault(path: Path, identity: tuple[int, int] | None) -> bool:
++    if identity is None:
++        return False
++    try:
++        info = path.lstat()
++    except FileNotFoundError:
++        return True
++    except OSError:
++        return False
++    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
++        return False
++    if (info.st_dev, info.st_ino) != identity:
++        return False
++    if os.name != "nt" and hasattr(os, "geteuid") and info.st_uid != os.geteuid():
++        return False
++    try:
++        path.unlink()
++    except OSError:
++        return False
++    return True
++
++
++@vault_cli.command("create")
++@click.argument("name")
++@click.option("--path", "vault_path", type=click.Path(path_type=Path))
++@click.option("--agent/--no-agent", default=False, show_default=True)
++@click.option(
++    "--min-passphrase-length",
++    type=click.IntRange(min=1),
++    default=DEFAULT_MIN_PASSPHRASE_LENGTH,
++    show_default=True,
++    metavar="INTEGER",
++    help="Minimum length for the new vault passphrase. This policy is not stored.",
++)
++@click.option("--config-dir", type=click.Path(path_type=Path))
++def create_vault(
++    name: str,
++    vault_path: Path | None,
++    agent: bool,
++    min_passphrase_length: int,
++    config_dir: Path | None,
++) -> None:
++    """Create a named encrypted vault and its profile."""
++    target: Path | None = None
++    try:
++        validate_profile_name(name)
++        profile_path = validate_vault_profile_destination(
++            default_profiles_path(config_dir), create=True
++        )
++        profiles = list_vault_profiles(profile_path)
++        if name in profiles:
++            raise VaultProfileError("vault profile already exists")
++
++        target = (
++            vault_path.expanduser()
++            if vault_path is not None
++            else default_vault_path(name)
++        )
++        target = validate_vault_directory(target, create=True)
++        profile = VaultProfile(name=name, backend="file", path=target, agent=agent)
++        vault = FileVault(target, min_passphrase_length=min_passphrase_length)
++    except (VaultProfileError, VaultError, TypeError, ValueError) as error:
++        raise _command_error(error, target_path=target, profile_name=name) from None
++
++    passphrase = click.prompt(
++        "Vault passphrase",
++        hide_input=True,
++        confirmation_prompt=True,
++        err=True,
++    )
++
++    try:
++        validate_vault_directory(target, create=False)
++        validate_vault_profile_destination(profile_path)
++        if name in list_vault_profiles(profile_path):
++            raise VaultProfileError("vault profile already exists")
++    except (VaultProfileError, VaultError) as error:
++        raise _command_error(error, target_path=target, profile_name=name) from None
++
++    initialized = False
++    identity: tuple[int, int] | None = None
++    try:
++        vault.initialize(passphrase)
++        initialized = True
++        info = target.lstat()
++        identity = (info.st_dev, info.st_ino)
++        save_vault_profile(profile_path, profile)
++    except (VaultProfileError, VaultError, OSError) as error:
++        if initialized:
++            if _remove_created_vault(target, identity):
++                detail = f"\nNew vault file was rolled back: {target}"
++            else:
++                detail = (
++                    f"\nRollback could not safely remove the new vault file: {target}"
++                )
++            raise click.ClickException(f"{error}{detail}") from None
++        raise click.ClickException(str(error)) from None
++
++    click.echo(f'Created vault "{name}".')
++    click.echo()
++    click.echo("Vault file:")
++    click.echo(f"  {target}")
++    click.echo()
++    click.echo("Profile:")
++    click.echo(f"  {profile_path}")
++    click.echo()
++    click.echo(f"Agent access: {'enabled' if agent else 'disabled'}")
++    click.echo()
++    click.echo("Add credentials:")
++    click.echo(f"  vaultconfig secret create --vault {name} github/token")
++    click.echo(f"  vaultconfig secret create --vault {name} imap/password")
++    click.echo(f"  vaultconfig secret create --vault {name} chatgpt/token")
++    if agent:
++        click.echo()
++        click.echo("Use with scheduled jobs:")
++        click.echo("  vaultconfig agent start --background")
++        click.echo(f"  vaultconfig agent unlock {name} --ttl 8h")
++
++
++@vault_cli.command("add")
++@click.argument("name")
++@click.option(
++    "--path",
++    "vault_path",
++    type=click.Path(path_type=Path, exists=True, dir_okay=False),
++    required=True,
++)
++@click.option("--agent/--no-agent", default=False, show_default=True)
++@click.option("--config-dir", type=click.Path(path_type=Path))
++def add_vault(
++    name: str,
++    vault_path: Path,
++    agent: bool,
++    config_dir: Path | None,
++) -> None:
++    """Register an existing FileVault under a profile name."""
++    try:
++        validate_profile_name(name)
++        profile_path = validate_vault_profile_destination(
++            default_profiles_path(config_dir), create=True
++        )
++        if name in list_vault_profiles(profile_path):
++            raise VaultProfileError("vault profile already exists")
++
++        vault = FileVault(vault_path.expanduser())
++        vault.inspect()
++        save_vault_profile(
++            profile_path,
++            VaultProfile(name=name, backend="file", path=vault.path, agent=agent),
++        )
++    except (VaultProfileError, VaultError, OSError, TypeError, ValueError) as error:
++        raise _command_error(error, target_path=vault_path, profile_name=name) from None
++
++    click.echo(f'Registered existing vault "{name}".')
++    click.echo()
++    click.echo("Vault file:")
++    click.echo(f"  {vault.path}")
++    click.echo()
++    click.echo("Profile:")
++    click.echo(f"  {profile_path}")
++    click.echo(f"Agent access: {'enabled' if agent else 'disabled'}")
++
++
++@vault_cli.command("list")
++@click.option("--config-dir", type=click.Path(path_type=Path))
++def list_vaults(config_dir: Path | None) -> None:
++    """List named vault profiles without opening vaults."""
++    try:
++        profiles = list_vault_profiles(default_profiles_path(config_dir))
++    except VaultProfileError as error:
++        raise click.ClickException(str(error)) from None
++
++    if not profiles:
++        click.echo("No vaults configured.")
++        return
++
++    click.echo("NAME\tAGENT\tFILE")
++    for name, profile in sorted(profiles.items()):
++        agent_access = "yes" if profile.agent else "no"
++        click.echo(f"{name}\t{agent_access}\t{profile.path}")
++
++
++@vault_cli.command("show")
++@click.argument("name")
++@click.option("--config-dir", type=click.Path(path_type=Path))
++def show_vault(name: str, config_dir: Path | None) -> None:
++    """Show profile and non-secret metadata for a named vault."""
++    try:
++        validate_profile_name(name)
++        profiles = list_vault_profiles(default_profiles_path(config_dir))
++        try:
++            profile = profiles[name]
++        except KeyError:
++            raise VaultProfileError("vault profile was not found") from None
++        exists = vault_file_exists(profile.path)
++        info = FileVault(profile.path).inspect() if exists else None
++    except (VaultProfileError, VaultError, OSError) as error:
++        raise _command_error(error, profile_name=name) from None
++
++    click.echo(f"Name: {profile.name}")
++    click.echo(f"Backend: {profile.backend}")
++    click.echo(f"File: {profile.path}")
++    click.echo(f"Agent access: {'enabled' if profile.agent else 'disabled'}")
++    click.echo(f"File exists: {'yes' if exists else 'no'}")
++    click.echo("Path safety: ok")
++    if info is not None:
++        click.echo(f"Format: {info.format}")
++        click.echo(f"Entries: {info.entry_count}")
++
++
++def _format_vault_doctor_success(diagnostic: VaultPathDiagnostic) -> str:
++    return "\n".join(
++        [
++            "Vault path is safe.",
++            "",
++            "Vault file:",
++            f"  {diagnostic.target}",
++            f"File exists: {'yes' if diagnostic.file_exists else 'no'}",
++            f"Lock file exists: {'yes' if diagnostic.lock_exists else 'no'}",
++        ]
++    )
++
++
++@vault_cli.command("doctor")
++@click.argument("name", required=False)
++@click.option("--path", "vault_path", type=click.Path(path_type=Path))
++@click.option("--config-dir", type=click.Path(path_type=Path))
++def doctor_vault(
++    name: str | None,
++    vault_path: Path | None,
++    config_dir: Path | None,
++) -> None:
++    """Diagnose a named or explicitly selected vault path without unlocking."""
++    if (name is None) == (vault_path is None):
++        raise click.UsageError("provide either a vault name or --path")
++
++    profile_name = name
++    if name is not None:
++        try:
++            validate_profile_name(name)
++            profiles = list_vault_profiles(default_profiles_path(config_dir))
++            profile = profiles.get(name)
++            if profile is None:
++                raise VaultProfileError("vault profile was not found")
++            target = profile.path
++        except VaultProfileError as error:
++            raise click.ClickException(str(error)) from None
++    else:
++        assert vault_path is not None
++        target = vault_path.expanduser()
++        candidate_name = target.name.removesuffix(".vault")
++        try:
++            profile_name = validate_profile_name(candidate_name)
++        except VaultProfileError:
++            profile_name = None
++
++    try:
++        diagnostic = diagnose_vault_path(target)
++    except VaultPermissionError as error:
++        raise _command_error(
++            error, target_path=target, profile_name=profile_name
++        ) from None
++
++    if not diagnostic.ok:
++        click.echo(
++            format_vault_path_diagnostic(diagnostic, profile_name=profile_name),
++            err=True,
++        )
++        raise click.exceptions.Exit(1)
++    click.echo(_format_vault_doctor_success(diagnostic))
++
++
++@vault_cli.command("passwd")
++@click.argument("name")
++@click.option(
++    "--min-passphrase-length",
++    type=click.IntRange(min=1),
++    default=DEFAULT_MIN_PASSPHRASE_LENGTH,
++    show_default=True,
++    metavar="INTEGER",
++    help=("Minimum length for the new vault passphrase. This policy is not stored."),
++)
++@click.option("--config-dir", type=click.Path(path_type=Path))
++def change_vault_passphrase(
++    name: str,
++    min_passphrase_length: int,
++    config_dir: Path | None,
++) -> None:
++    """Change the passphrase for a named vault."""
++    target: Path | None = None
++    try:
++        validate_profile_name(name)
++        profiles = list_vault_profiles(default_profiles_path(config_dir))
++        profile = profiles.get(name)
++        if profile is None:
++            raise VaultProfileError("vault profile was not found")
++        target = profile.path
++        vault = FileVault(target, min_passphrase_length=min_passphrase_length)
++        old_passphrase = click.prompt("Vault passphrase", hide_input=True, err=True)
++        new_passphrase = click.prompt(
++            "Vault passphrase",
++            hide_input=True,
++            confirmation_prompt=True,
++            err=True,
++        )
++        vault.change_passphrase(old_passphrase, new_passphrase)
++    except (VaultProfileError, VaultError, OSError, TypeError, ValueError) as error:
++        raise _command_error(error, target_path=target, profile_name=name) from None
++    click.echo("Vault passphrase changed.")
+diff --git a/vaultconfig/vault_diagnostics.py b/vaultconfig/vault_diagnostics.py
+new file mode 100644
+index 0000000..184a948
+--- /dev/null
++++ b/vaultconfig/vault_diagnostics.py
+@@ -0,0 +1,225 @@
++"""User-facing rendering for non-secret FileVault path diagnostics."""
++
++from __future__ import annotations
++
++import os
++from pathlib import Path
++
++from vaultconfig.secrets import VaultPermissionError
++from vaultconfig.secrets.fileio import VaultPathDiagnostic
++from vaultconfig.vault_profiles import (
++    VaultProfileError,
++    default_vault_data_dir,
++    default_vault_path,
++)
++
++
++def format_vault_permission_error(
++    error: VaultPermissionError,
++    *,
++    target_path: Path | None = None,
++    profile_name: str | None = None,
++) -> str:
++    """Render structured FileVault permission details with next steps."""
++    return _format_path_problem(
++        reason=error.reason,
++        component=error.path,
++        mode=error.mode,
++        owner_uid=error.owner_uid,
++        current_uid=os.geteuid() if hasattr(os, "geteuid") else None,
++        target_path=target_path,
++        profile_name=profile_name,
++    )
++
++
++def format_vault_path_diagnostic(
++    diagnostic: VaultPathDiagnostic,
++    *,
++    profile_name: str | None = None,
++) -> str:
++    """Render a path diagnosis produced by the FileVault validation policy."""
++    return _format_path_problem(
++        reason=diagnostic.reason,
++        component=diagnostic.failing_component,
++        mode=diagnostic.mode,
++        owner_uid=diagnostic.owner_uid,
++        current_uid=diagnostic.current_uid,
++        target_path=diagnostic.target,
++        profile_name=profile_name,
++    )
++
++
++def _format_path_problem(
++    *,
++    reason: str | None,
++    component: Path | None,
++    mode: int | None,
++    owner_uid: int | None,
++    current_uid: int | None,
++    target_path: Path | None,
++    profile_name: str | None,
++) -> str:
++    lines = ["Vault path cannot be used safely."]
++    if target_path is not None:
++        lines.extend(["", "Vault file:", f"  {target_path}"])
++    if component is not None:
++        lines.extend(["", "Failing path component:", f"  {component}"])
++    if mode is not None or owner_uid is not None or current_uid is not None:
++        lines.extend(["", "Permissions:"])
++        if mode is not None:
++            lines.append(f"  mode {mode:04o}")
++        if owner_uid is not None:
++            lines.append(f"  owner UID {owner_uid}")
++        if current_uid is not None:
++            lines.append(f"  current UID {current_uid}")
++
++    if reason == "shared-writable-ancestor":
++        component_name = str(component) if component is not None else "An ancestor"
++        mode_value = f"{mode:04o}" if mode is not None else "unknown"
++        lines.extend(
++            [
++                "",
++                "Why VaultConfig blocks this:",
++                (
++                    f"  {component_name} is mode {mode_value} and is writable "
++                    "by other users."
++                ),
++                (
++                    "  This is a writable shared directory, writable by group "
++                    "or others; the sticky bit is not set."
++                ),
++                (
++                    "  Another writer may be able to replace or redirect "
++                    "a descendant path."
++                ),
++                (
++                    "  A private 0700 directory below it does not remove "
++                    "that ancestor risk."
++                ),
++            ]
++        )
++    elif reason == "private-directory-required":
++        lines.extend(
++            [
++                "",
++                "Why VaultConfig blocks this:",
++                (
++                    "  The vault's containing directory must be owned by this user "
++                    "and have mode 0700."
++                ),
++            ]
++        )
++    elif reason == "unsafe-directory-component":
++        lines.extend(
++            ["", "Why VaultConfig blocks this:", "  The path component is a symlink."]
++        )
++    elif reason == "not-directory":
++        lines.extend(
++            [
++                "",
++                "Why VaultConfig blocks this:",
++                "  A path component is not a directory.",
++            ]
++        )
++    elif reason in {"file-mode", "lock-mode"}:
++        kind = "lock file" if reason == "lock-mode" else "vault file"
++        lines.extend(
++            [
++                "",
++                "Why VaultConfig blocks this:",
++                f"  The {kind} must have mode 0600.",
++            ]
++        )
++    elif reason in {"file-owner", "lock-owner"}:
++        lines.extend(
++            [
++                "",
++                "Why VaultConfig blocks this:",
++                "  The vault file and lock file must be owned by this user.",
++            ]
++        )
++    elif reason in {"lock-access", "lock-not-regular"}:
++        lines.extend(
++            [
++                "",
++                "Why VaultConfig blocks this:",
++                "  The lock file is not safely accessible.",
++            ]
++        )
++    elif reason == "directory-unavailable":
++        lines.extend(
++            [
++                "",
++                "Why VaultConfig blocks this:",
++                "  A required directory is unavailable.",
++            ]
++        )
++    elif reason is not None:
++        lines.extend(["", "Why VaultConfig blocks this:", f"  {reason}."])
++
++    try:
++        default_path = (
++            default_vault_path(profile_name)
++            if profile_name is not None
++            else default_vault_data_dir() / "<name>.vault"
++        )
++    except VaultProfileError:
++        default_path = default_vault_data_dir() / "<name>.vault"
++    command_name = profile_name or "NAME"
++    lines.extend(
++        [
++            "",
++            "Ways to continue:",
++            "",
++            "  Recommended: keep credentials outside shared backup data.",
++            f"    vaultconfig vault create {command_name} --agent",
++            "",
++            "  Default vault location:",
++            f"    {default_path}",
++        ]
++    )
++
++    if reason == "shared-writable-ancestor" and component is not None:
++        lines.extend(
++            [
++                "",
++                (
++                    "  If the directory is intentionally shared with "
++                    "sticky-directory semantics:"
++                ),
++                f"    chmod +t {component}",
++                "",
++                "  If it should not be writable by group or other users:",
++                f"    chmod go-w {component}",
++            ]
++        )
++    elif reason == "private-directory-required":
++        lines.extend(
++            [
++                "",
++                "  Use a dedicated user-owned directory with mode 0700.",
++                (
++                    "  Do not change permissions on a shared system directory "
++                    "without understanding its other users."
++                ),
++            ]
++        )
++    if reason == "shared-writable-ancestor":
++        lines.extend(
++            [
++                "",
++                "Important:",
++                (
++                    "  Do not change permissions on a shared Synology folder unless "
++                    "its users, services, ACLs, and share configuration are understood."
++                ),
++                "  POSIX mode checks do not evaluate DSM ACL policy.",
++            ]
++        )
++
++    lines.extend(["", "Verify:"])
++    if target_path is not None:
++        lines.append(f"  namei -l {target_path}")
++    if component is not None:
++        lines.append(f"  stat -c '%A %a %U:%G %n' {component}")
++    return "\n".join(lines)
+diff --git a/vaultconfig/vault_profiles.py b/vaultconfig/vault_profiles.py
+index 90de08a..0200a36 100644
+--- a/vaultconfig/vault_profiles.py
++++ b/vaultconfig/vault_profiles.py
+@@ -4,9 +4,13 @@ from __future__ import annotations
+ 
+ import os
+ import re
++import stat
++import tempfile
+ from dataclasses import dataclass
+ from pathlib import Path
+ 
++import tomli_w
++
+ try:
+     import tomllib  # type: ignore[import-not-found]
+ except ModuleNotFoundError:  # Python 3.10
+@@ -46,17 +50,122 @@ def default_profiles_path(config_dir: str | os.PathLike[str] | None = None) -> P
+     return root / "vaults.toml"
+ 
+ 
+-def load_vault_profiles(path: str | os.PathLike[str]) -> dict[str, VaultProfile]:
+-    """Read and validate metadata-only vault profiles from a TOML file."""
+-    profile_path = Path(path).expanduser()
++def validate_profile_name(name: str) -> str:
++    """Validate and return a portable named-vault profile name."""
++    if not isinstance(name, str) or not _PROFILE_NAME.fullmatch(name):
++        raise VaultProfileError("vault profile name is invalid")
++    return name
++
++
++def default_vault_data_dir() -> Path:
++    """Return the private user-local directory for default vault files."""
++    xdg_data_home = os.environ.get("XDG_DATA_HOME")
++    data_home = (
++        Path(xdg_data_home).expanduser()
++        if xdg_data_home
++        else Path.home() / ".local" / "share"
++    )
++    return data_home / "vaultconfig" / "vaults"
++
++
++def default_vault_path(name: str) -> Path:
++    """Return the recommended default path for a named vault."""
++    return default_vault_data_dir() / f"{validate_profile_name(name)}.vault"
++
++
++def _absolute_profile_path(path: str | os.PathLike[str]) -> Path:
++    return Path(os.path.abspath(Path(path).expanduser()))
++
++
++def _validate_profile_directory(directory: Path, *, create: bool) -> None:
++    current = Path(directory.anchor)
++    for part in directory.parts[1:]:
++        current = current / part
++        created = False
++        try:
++            info = current.lstat()
++        except FileNotFoundError:
++            if not create:
++                raise VaultProfileError(
++                    "vault profile directory is unavailable"
++                ) from None
++            try:
++                current.mkdir(mode=0o700)
++                created = True
++            except FileExistsError:
++                pass
++            except OSError:
++                raise VaultProfileError(
++                    "vault profile directory is unavailable"
++                ) from None
++            if created and os.name != "nt":
++                try:
++                    os.chmod(current, 0o700)
++                except OSError:
++                    raise VaultProfileError(
++                        "vault profile directory is unavailable"
++                    ) from None
++            try:
++                info = current.lstat()
++            except OSError:
++                raise VaultProfileError(
++                    "vault profile directory is unavailable"
++                ) from None
++        except OSError:
++            raise VaultProfileError("vault profile directory is unavailable") from None
++
++        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
++            raise VaultProfileError("vault profile directory is unsafe")
++        if os.name != "nt":
++            mode = stat.S_IMODE(info.st_mode)
++            if current == directory:
++                current_uid = os.geteuid() if hasattr(os, "geteuid") else None
++                if mode & 0o022 or (
++                    current_uid is not None and info.st_uid != current_uid
++                ):
++                    raise VaultProfileError("vault profile directory is not user-safe")
++            elif mode & 0o022 and not mode & stat.S_ISVTX:
++                raise VaultProfileError("vault profile path has a writable ancestor")
++
++
++def _validate_profile_file(path: Path) -> None:
+     try:
+-        with profile_path.open("rb") as source:
+-            document = tomllib.load(source)
+-    except (OSError, tomllib.TOMLDecodeError):
++        info = path.lstat()
++    except OSError:
+         raise VaultProfileError(
+             "vault profile file is unavailable or invalid"
+         ) from None
++    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
++        raise VaultProfileError("vault profile file is unavailable or invalid")
++    if os.name != "nt":
++        current_uid = os.geteuid() if hasattr(os, "geteuid") else None
++        if (current_uid is not None and info.st_uid != current_uid) or stat.S_IMODE(
++            info.st_mode
++        ) & 0o022:
++            raise VaultProfileError("vault profile file is not user-safe")
+ 
++
++def validate_vault_profile_destination(
++    path: str | os.PathLike[str], *, create: bool = False
++) -> Path:
++    """Check a profile file location and return its absolute path."""
++    profile_path = _absolute_profile_path(path)
++    _validate_profile_directory(profile_path.parent, create=create)
++    try:
++        profile_path.lstat()
++    except FileNotFoundError:
++        return profile_path
++    except OSError:
++        raise VaultProfileError(
++            "vault profile file is unavailable or invalid"
++        ) from None
++    _validate_profile_file(profile_path)
++    return profile_path
++
++
++def _parse_profile_document(
++    profile_path: Path, document: object
++) -> dict[str, VaultProfile]:
+     if not isinstance(document, dict):
+         raise VaultProfileError("vault profile file is invalid")
+ 
+@@ -87,6 +196,104 @@ def load_vault_profiles(path: str | os.PathLike[str]) -> dict[str, VaultProfile]
+     return profiles
+ 
+ 
++def list_vault_profiles(path: str | os.PathLike[str]) -> dict[str, VaultProfile]:
++    """List profile metadata, returning an empty mapping when no file exists."""
++    profile_path = _absolute_profile_path(path)
++    try:
++        profile_path.lstat()
++    except FileNotFoundError:
++        return {}
++    except OSError:
++        raise VaultProfileError(
++            "vault profile file is unavailable or invalid"
++        ) from None
++    return load_vault_profiles(profile_path)
++
++
++def save_vault_profile(
++    path: str | os.PathLike[str],
++    profile: VaultProfile,
++    *,
++    replace: bool = False,
++) -> None:
++    """Atomically add or replace a named-vault profile in a TOML file."""
++    profile_path = validate_vault_profile_destination(path, create=True)
++    name = validate_profile_name(profile.name)
++    if (
++        profile.backend != "file"
++        or not isinstance(profile.path, Path)
++        or not str(profile.path)
++        or type(profile.agent) is not bool
++    ):
++        raise VaultProfileError("vault profile configuration is invalid")
++
++    profiles = list_vault_profiles(profile_path)
++    if name in profiles and not replace:
++        raise VaultProfileError("vault profile already exists")
++    vault_path = profile.path.expanduser()
++    if not vault_path.is_absolute():
++        vault_path = profile_path.parent / vault_path
++    profiles[name] = VaultProfile(
++        name=name,
++        backend="file",
++        path=Path(os.path.abspath(vault_path)),
++        agent=profile.agent,
++    )
++
++    document = {
++        profile_name: {
++            "backend": item.backend,
++            "path": str(item.path),
++            "agent": item.agent,
++        }
++        for profile_name, item in sorted(profiles.items())
++    }
++    try:
++        serialized = tomli_w.dumps(document).encode("utf-8")
++        parsed = _parse_profile_document(
++            profile_path, tomllib.loads(serialized.decode("utf-8"))
++        )
++    except (TypeError, ValueError, tomllib.TOMLDecodeError):
++        raise VaultProfileError("vault profile data could not be serialized") from None
++    if parsed != profiles:
++        raise VaultProfileError("vault profile data could not be serialized")
++
++    temporary_path: Path | None = None
++    try:
++        descriptor, temporary_name = tempfile.mkstemp(
++            prefix=f".{profile_path.name}.", suffix=".tmp", dir=profile_path.parent
++        )
++        temporary_path = Path(temporary_name)
++        with os.fdopen(descriptor, "wb") as destination:
++            if os.name != "nt":
++                os.fchmod(destination.fileno(), 0o600)
++            destination.write(serialized)
++            destination.flush()
++            os.fsync(destination.fileno())
++        os.replace(temporary_path, profile_path)
++        temporary_path = None
++    except OSError:
++        if temporary_path is not None:
++            try:
++                temporary_path.unlink()
++            except OSError:
++                pass
++        raise VaultProfileError("vault profile file could not be written") from None
++
++
++def load_vault_profiles(path: str | os.PathLike[str]) -> dict[str, VaultProfile]:
++    """Read and validate metadata-only vault profiles from a TOML file."""
++    profile_path = validate_vault_profile_destination(path)
++    try:
++        with profile_path.open("rb") as source:
++            document = tomllib.load(source)
++    except (OSError, tomllib.TOMLDecodeError):
++        raise VaultProfileError(
++            "vault profile file is unavailable or invalid"
++        ) from None
++    return _parse_profile_document(profile_path, document)
++
++
+ def resolve_vault_path(
+     *,
+     explicit_path: str | os.PathLike[str] | None = None,
