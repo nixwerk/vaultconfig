@@ -249,7 +249,7 @@ def _format_vault_permission_error(error: VaultPermissionError) -> str:
         )
         return "\n".join(lines)
 
-    messages = {
+    messages: dict[str | None, str] = {
         "invalid-path": "vault path is invalid",
         "directory-unavailable": "vault directory is unavailable",
         "file-unavailable": "vault file is unavailable",
