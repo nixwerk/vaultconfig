@@ -38,6 +38,7 @@ Commands:
   show          Show configuration.
   unset         Remove configuration keys.
   validate      Validate a configuration against a schema.
+  vault         Create, inspect, and diagnose named secret vaults.
 ```
 
 ## `vaultconfig agent`
@@ -826,4 +827,106 @@ Options:
   -f, --format TEXT      Config format
   -s, --schema PATH      Schema file (YAML or JSON)
   --help                 Show this message and exit.
+```
+
+## `vaultconfig vault`
+
+```text
+Usage: vaultconfig vault [OPTIONS] COMMAND [ARGS]...
+
+  Create, inspect, and diagnose named secret vaults.
+
+Options:
+  --help  Show this message and exit.
+
+Commands:
+  add     Register an existing FileVault under a profile name.
+  create  Create a named encrypted vault and its profile.
+  doctor  Diagnose a named or explicitly selected vault path without unlocking.
+  list    List named vault profiles without opening vaults.
+  passwd  Change the passphrase for a named vault.
+  show    Show profile and non-secret metadata for a named vault.
+```
+
+## `vaultconfig vault add`
+
+```text
+Usage: vaultconfig vault add [OPTIONS] NAME
+
+  Register an existing FileVault under a profile name.
+
+Options:
+  --path FILE           [required]
+  --agent / --no-agent  [default: no-agent]
+  --config-dir PATH
+  --help                Show this message and exit.
+```
+
+## `vaultconfig vault create`
+
+```text
+Usage: vaultconfig vault create [OPTIONS] NAME
+
+  Create a named encrypted vault and its profile.
+
+Options:
+  --path PATH
+  --agent / --no-agent            [default: no-agent]
+  --min-passphrase-length INTEGER
+                                  Minimum length for the new vault passphrase. This
+                                  policy is not stored.  [default: 12; x>=1]
+  --config-dir PATH
+  --help                          Show this message and exit.
+```
+
+## `vaultconfig vault doctor`
+
+```text
+Usage: vaultconfig vault doctor [OPTIONS] [NAME]
+
+  Diagnose a named or explicitly selected vault path without unlocking.
+
+Options:
+  --path PATH
+  --config-dir PATH
+  --help             Show this message and exit.
+```
+
+## `vaultconfig vault list`
+
+```text
+Usage: vaultconfig vault list [OPTIONS]
+
+  List named vault profiles without opening vaults.
+
+Options:
+  --config-dir PATH
+  --help             Show this message and exit.
+```
+
+## `vaultconfig vault passwd`
+
+```text
+Usage: vaultconfig vault passwd [OPTIONS] NAME
+
+  Change the passphrase for a named vault.
+
+Options:
+  --min-passphrase-length INTEGER
+                                  Minimum length for the new vault passphrase. This
+                                  policy is not stored.  [default: 12; x>=1]
+  --config-dir PATH
+  --help                          Show this message and exit.
+```
+
+## `vaultconfig vault show`
+
+```text
+Usage: vaultconfig vault show [OPTIONS] NAME
+
+  Show profile and non-secret metadata for a named vault.
+
+Options:
+  --config-dir PATH
+  --help             Show this message and exit.
 ```

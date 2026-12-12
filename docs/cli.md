@@ -21,46 +21,52 @@ and INI. Import also accepts JSON.
 This index lists each implemented leaf command. The first column is checked against the
 installed Click command tree by the documentation tests.
 
-| Command                            | Argument shape        | Purpose                                                          |
-| ---------------------------------- | --------------------- | ---------------------------------------------------------------- |
-| `vaultconfig init`                 | Options               | Create or initialize a configuration directory.                  |
-| `vaultconfig list`                 | `[CONFIG_DIR]`        | List configuration names and encryption state.                   |
-| `vaultconfig show`                 | `NAME`                | Display one configuration, optionally revealing obscured values. |
-| `vaultconfig create`               | `NAME`                | Create a configuration, optionally encrypted.                    |
-| `vaultconfig set`                  | `NAME ASSIGNMENTS...` | Set configuration values or create a missing configuration.      |
-| `vaultconfig get`                  | `NAME KEY`            | Read one configuration value.                                    |
-| `vaultconfig unset`                | `NAME KEYS...`        | Remove keys from a configuration.                                |
-| `vaultconfig delete`               | `NAME`                | Delete a configuration.                                          |
-| `vaultconfig copy`                 | `SOURCE DEST`         | Copy one configuration to another name.                          |
-| `vaultconfig rename`               | `OLD_NAME NEW_NAME`   | Rename a configuration.                                          |
-| `vaultconfig validate`             | `NAME`                | Validate a configuration against a schema.                       |
-| `vaultconfig import`               | `NAME`                | Import a configuration from a file.                              |
-| `vaultconfig export`               | `NAME`                | Export a configuration to a file or stdout.                      |
-| `vaultconfig export-env`           | `NAME`                | Render configuration values as shell environment commands.       |
-| `vaultconfig run`                  | `NAME COMMANDLINE...` | Run a command with configuration values in its environment.      |
-| `vaultconfig encrypt set`          | Options               | Set directory-level encryption for managed configurations.       |
-| `vaultconfig encrypt check`        | Options               | Report encryption status for configurations.                     |
-| `vaultconfig encrypt remove`       | Options               | Remove directory-level configuration encryption.                 |
-| `vaultconfig encrypt-file`         | `NAME`                | Encrypt one configuration file.                                  |
-| `vaultconfig decrypt-file`         | `NAME`                | Decrypt one configuration file.                                  |
-| `vaultconfig encrypt-dir`          | Options               | Encrypt all managed configurations in a directory.               |
-| `vaultconfig decrypt-dir`          | Options               | Decrypt all managed configurations in a directory.               |
-| `vaultconfig encryption status`    | Options               | Show encryption status.                                          |
-| `vaultconfig obscure generate-key` | Options               | Generate a custom key for reversible obscuring.                  |
-| `vaultconfig secret init`          | Options               | Initialize an encrypted FileVault.                               |
-| `vaultconfig secret create`        | `NAME`                | Add a secret, refusing to replace an existing name.              |
-| `vaultconfig secret set`           | `NAME`                | Create or replace a secret.                                      |
-| `vaultconfig secret get`           | `NAME`                | Check for a secret or deliberately print it with `--stdout`.     |
-| `vaultconfig secret delete`        | `NAME`                | Delete a secret entry.                                           |
-| `vaultconfig secret list`          | Options               | List secret names without values.                                |
-| `vaultconfig secret inspect`       | Options               | Inspect validated vault metadata without unlocking it.           |
-| `vaultconfig secret passwd`        | Options               | Change the vault passphrase.                                     |
-| `vaultconfig secret run`           | `[COMMAND]...`        | Deliver selected secrets to a child process.                     |
-| `vaultconfig agent start`          | Options               | Start the POSIX agent, locked.                                   |
-| `vaultconfig agent unlock`         | `VAULT`               | Unlock a named profile with a hidden passphrase prompt.          |
-| `vaultconfig agent lock`           | Options               | Lock all active agent vault sessions.                            |
-| `vaultconfig agent status`         | Options               | Show agent availability and vault lock state.                    |
-| `vaultconfig agent stop`           | Options               | Lock sessions and stop the agent.                                |
+| Command                            | Argument shape            | Purpose                                                              |
+| ---------------------------------- | ------------------------- | -------------------------------------------------------------------- |
+| `vaultconfig init`                 | Options                   | Create or initialize a configuration directory.                      |
+| `vaultconfig list`                 | `[CONFIG_DIR]`            | List configuration names and encryption state.                       |
+| `vaultconfig show`                 | `NAME`                    | Display one configuration, optionally revealing obscured values.     |
+| `vaultconfig create`               | `NAME`                    | Create a configuration, optionally encrypted.                        |
+| `vaultconfig set`                  | `NAME ASSIGNMENTS...`     | Set configuration values or create a missing configuration.          |
+| `vaultconfig get`                  | `NAME KEY`                | Read one configuration value.                                        |
+| `vaultconfig unset`                | `NAME KEYS...`            | Remove keys from a configuration.                                    |
+| `vaultconfig delete`               | `NAME`                    | Delete a configuration.                                              |
+| `vaultconfig copy`                 | `SOURCE DEST`             | Copy one configuration to another name.                              |
+| `vaultconfig rename`               | `OLD_NAME NEW_NAME`       | Rename a configuration.                                              |
+| `vaultconfig validate`             | `NAME`                    | Validate a configuration against a schema.                           |
+| `vaultconfig import`               | `NAME`                    | Import a configuration from a file.                                  |
+| `vaultconfig export`               | `NAME`                    | Export a configuration to a file or stdout.                          |
+| `vaultconfig export-env`           | `NAME`                    | Render configuration values as shell environment commands.           |
+| `vaultconfig run`                  | `NAME COMMANDLINE...`     | Run a command with configuration values in its environment.          |
+| `vaultconfig encrypt set`          | Options                   | Set directory-level encryption for managed configurations.           |
+| `vaultconfig encrypt check`        | Options                   | Report encryption status for configurations.                         |
+| `vaultconfig encrypt remove`       | Options                   | Remove directory-level configuration encryption.                     |
+| `vaultconfig encrypt-file`         | `NAME`                    | Encrypt one configuration file.                                      |
+| `vaultconfig decrypt-file`         | `NAME`                    | Decrypt one configuration file.                                      |
+| `vaultconfig encrypt-dir`          | Options                   | Encrypt all managed configurations in a directory.                   |
+| `vaultconfig decrypt-dir`          | Options                   | Decrypt all managed configurations in a directory.                   |
+| `vaultconfig encryption status`    | Options                   | Show encryption status.                                              |
+| `vaultconfig obscure generate-key` | Options                   | Generate a custom key for reversible obscuring.                      |
+| `vaultconfig vault add`            | `NAME`                    | Register an existing FileVault without modifying it.                 |
+| `vaultconfig vault create`         | `NAME`                    | Create an encrypted FileVault and named profile.                     |
+| `vaultconfig vault doctor`         | `[NAME]` or `--path PATH` | Diagnose a profile or explicit path without unlocking.               |
+| `vaultconfig vault list`           | Options                   | List named profiles without opening their vaults.                    |
+| `vaultconfig vault passwd`         | `NAME`                    | Change a named vault passphrase.                                     |
+| `vaultconfig vault show`           | `NAME`                    | Show profile and non-secret vault metadata.                          |
+| `vaultconfig secret init`          | Options                   | Deprecated compatibility command for low-level vault initialization. |
+| `vaultconfig secret create`        | `NAME`                    | Add a secret, refusing to replace an existing name.                  |
+| `vaultconfig secret set`           | `NAME`                    | Create or replace a secret.                                          |
+| `vaultconfig secret get`           | `NAME`                    | Check for a secret or deliberately print it with `--stdout`.         |
+| `vaultconfig secret delete`        | `NAME`                    | Delete a secret entry.                                               |
+| `vaultconfig secret list`          | Options                   | List secret names without values.                                    |
+| `vaultconfig secret inspect`       | Options                   | Deprecated compatibility command for non-secret metadata.            |
+| `vaultconfig secret passwd`        | Options                   | Deprecated compatibility command for passphrase changes.             |
+| `vaultconfig secret run`           | `[COMMAND]...`            | Deliver selected secrets to a child process.                         |
+| `vaultconfig agent start`          | Options                   | Start the POSIX agent, locked.                                       |
+| `vaultconfig agent unlock`         | `VAULT`                   | Unlock a named profile with a hidden passphrase prompt.              |
+| `vaultconfig agent lock`           | Options                   | Lock all active agent vault sessions.                                |
+| `vaultconfig agent status`         | Options                   | Show agent availability and vault lock state.                        |
+| `vaultconfig agent stop`           | Options                   | Lock sessions and stop the agent.                                    |
 
 ## Configuration commands
 
@@ -88,18 +94,63 @@ sources, backup guidance, and the warning about `--password`: supplying a passwo
 argv may expose it through shell history, process inspection, or command logs. The
 hidden prompt is the normal interactive path.
 
-## Secrets and local agent
+## Vaults, secrets, and local agent
 
-The secret CLI and vault profiles use FileVault. `KeyringVault` is available through the
-Python API, not as a CLI backend. The secret command group takes `--vault-file PATH` for
-direct selection or `--vault NAME` for a metadata-only profile. Secret values are
-entered at a hidden prompt or read through `--stdin` or `--fd`; they are not accepted as
-command arguments. `secret get` does not print a value unless `--stdout` is requested.
+The `vault` command group manages named FileVaults and their profiles. Create a new
+vault and enable local-agent access with:
 
-`secret init` prompts twice without echoing and refuses overwrite. `secret passwd`
-prompts for the current passphrase and a confirmed new passphrase. Both accept
-`--min-passphrase-length INTEGER` (default 12); only the new passphrase is checked, and
-the policy is not persisted. See {doc}`secrets`.
+```bash
+vaultconfig vault create backup --agent
+```
+
+VaultConfig chooses a private user data location by default and creates the profile
+without manual TOML editing. `vault add NAME --path FILE` registers an existing
+FileVault without changing its contents or passphrase. `vault list` lists profiles, and
+`vault show NAME` reports non-secret metadata without unlocking or listing secret names.
+`vault doctor NAME` or `vault doctor --path PATH` diagnoses path safety without
+prompting. It does not change permissions. `vault passwd NAME` changes a named vault
+passphrase using the existing minimum-length policy; `--min-passphrase-length INTEGER`
+applies only to the new passphrase and is not stored.
+
+For an agent-backed Restic run, store `restic/password` in the vault, unlock the named
+profile, and pass the password through the child environment:
+
+```bash
+vaultconfig vault create backup --agent
+vaultconfig secret create --vault backup restic/password
+vaultconfig agent start --background
+vaultconfig agent unlock backup --ttl 8h
+# Initialize the repository once:
+vaultconfig secret run \
+  --vault backup \
+  --agent-required \
+  --env RESTIC_PASSWORD=restic/password \
+  -- restic --repo /volume1/backup/restic init
+
+# Run each backup:
+vaultconfig secret run \
+  --vault backup \
+  --agent-required \
+  --env RESTIC_PASSWORD=restic/password \
+  -- restic --repo /volume1/backup/restic backup /volume1/data
+```
+
+The vault stays in the private user data location; `/volume1/backup/restic` is Restic's
+repository. If the agent is unavailable, `--agent-required` fails instead of prompting
+or falling back.
+
+Use `secret create`, `secret set`, `secret get`, and `secret run` for secret entries.
+The secret CLI and named profiles use FileVault. `KeyringVault` is available through the
+Python API, not as a CLI backend. Secret commands accept `--vault-file PATH` for direct
+selection or `--vault NAME` for a named profile. Secret values are entered at a hidden
+prompt or read through `--stdin` or `--fd`; they are not accepted as command arguments.
+`secret get` does not print a value unless `--stdout` is requested.
+
+The lifecycle commands `secret init`, `secret inspect`, and `secret passwd` remain
+available for compatibility and print deprecation guidance to stderr. For new vaults use
+`vault create`; use `vault add` to register an existing file, `vault show` to inspect
+metadata, and `vault passwd` to change a passphrase. Direct `--vault-file` selection
+remains supported by the legacy commands.
 
 `secret run` resolves values before starting the child, does not use a shell, and does
 not substitute secrets into argv. Environment, stdin, file-descriptor, and runtime-file

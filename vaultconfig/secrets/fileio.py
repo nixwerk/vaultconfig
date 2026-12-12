@@ -6,6 +6,7 @@ import stat
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from .envelope import MAX_ENVELOPE_SIZE
@@ -202,6 +203,48 @@ def vault_file_exists(path: str | os.PathLike[str]) -> bool:
     target = vault_path(path)
     _check_directory(target, create=False)
     return _existing_file(target) is not None
+
+
+@dataclass(frozen=True, slots=True)
+class VaultPathDiagnostic:
+    """Non-secret filesystem facts from the FileVault path policy."""
+
+    target: Path
+    ok: bool
+    reason: str | None = None
+    failing_component: Path | None = None
+    mode: int | None = None
+    owner_uid: int | None = None
+    current_uid: int | None = None
+    file_exists: bool = False
+    lock_exists: bool = False
+
+
+def diagnose_vault_path(path: str | os.PathLike[str]) -> VaultPathDiagnostic:
+    """Check a vault path without creating files or requesting a passphrase."""
+    target = vault_path(path)
+    current_uid = os.geteuid() if hasattr(os, "geteuid") else None
+    try:
+        _check_directory(target, create=False)
+        file_exists = _existing_file(target) is not None
+        lock_exists = _existing_file(_lock_file_path(target), lock=True) is not None
+    except VaultPermissionError as error:
+        return VaultPathDiagnostic(
+            target=target,
+            ok=False,
+            reason=error.reason,
+            failing_component=error.path,
+            mode=error.mode,
+            owner_uid=error.owner_uid,
+            current_uid=current_uid,
+        )
+    return VaultPathDiagnostic(
+        target=target,
+        ok=True,
+        current_uid=current_uid,
+        file_exists=file_exists,
+        lock_exists=lock_exists,
+    )
 
 
 def read_vault_file(path: str | os.PathLike[str]) -> bytes:

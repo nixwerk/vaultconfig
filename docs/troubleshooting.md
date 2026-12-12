@@ -24,24 +24,47 @@ or choose a new path. See {doc}`secrets`.
 
 ## Vault path or permissions are unsafe
 
+Use `vaultconfig vault doctor NAME` for a profile or
+`vaultconfig vault doctor --path PATH` for an explicit file. The command does not ask
+for a passphrase, unlock the vault, or change permissions. `vault create` and the legacy
+`secret init` also report unsafe paths before prompting.
+
 On POSIX systems FileVault validates the entire directory chain. The vault's containing
 directory must be owned by the current user and have mode `0700`. Ancestor directories
 must not be group- or world-writable unless protected by the sticky bit. A private
-`0700` child directory is not sufficient when a higher ancestor is writable by other
-users.
+`0700` child does not make an unsafe writable ancestor safe. Symlinked path components
+are rejected. Vault files and lock files must be regular files owned by the current user
+with mode `0600`.
 
-The error identifies the component that failed and reports its mode or owner where
-available. Inspect every component in the resolved vault path with tools such as:
+For example, a shared ancestor such as `/volume1/backup` with mode `0777` and no sticky
+bit is unsafe. VaultConfig reports the vault file, exact failing component, observed
+mode, and why the path is blocked. The recommended choice is to keep credentials
+separate from shared backup data and use the private default location:
+
+```text
+$XDG_DATA_HOME/vaultconfig/vaults/NAME.vault
+~/.local/share/vaultconfig/vaults/NAME.vault  (when XDG_DATA_HOME is unset)
+```
+
+Create a named vault there with `vaultconfig vault create NAME`. Inspect the full path
+and ownership with:
 
 ```console
 namei -l /absolute/path/to/backup.vault
-stat -c '%A %a %u:%g %n' /path/to/ancestor /path/to/private-directory
+stat -c '%A %a %U:%G %n' /path/to/failing/component
 ```
 
-Vault files must have mode `0600` and be owned by the current user. Avoid symlinks in
-the path. On Synology DSM, VaultConfig checks POSIX mode bits and ownership; it does not
-interpret DSM ACLs. Do not change permissions on a shared system directory without
-understanding its other users and services. See {doc}`security` and {doc}`secrets`.
+If the directory is intentionally shared and an administrator wants sticky-directory
+semantics, `chmod +t /path/to/shared-directory` is one possible policy choice. If the
+directory should not be writable by group or other users,
+`chmod go-w /path/to/directory` is another. These commands change the selected directory
+and may affect other users or services. Do not apply them blindly, use recursive
+permission changes, or change an existing shared ancestor just to make a vault path pass
+validation. VaultConfig never changes existing ancestors automatically.
+
+On Synology DSM, VaultConfig checks POSIX mode bits and ownership; it does not interpret
+DSM ACLs. Check both the DSM permissions and the POSIX facts before an administrator
+changes a shared folder. See {doc}`vault-profiles`, {doc}`secrets`, and {doc}`security`.
 
 ## Vault changed during this unlocked session
 

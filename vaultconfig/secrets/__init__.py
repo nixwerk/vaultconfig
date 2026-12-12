@@ -8,6 +8,7 @@ from .api import (
 from .crypto import DEFAULT_MIN_PASSPHRASE_LENGTH
 from .encrypted_file import FileVault
 from .keyring_store import KeyringVault
+from .fileio import VaultPathDiagnostic, diagnose_vault_path
 from .errors import (
     SecretExistsError,
     SecretNotFoundError,
@@ -38,6 +39,8 @@ __all__ = [
     "VaultFormatError",
     "VaultLockedError",
     "VaultPassphrasePolicyError",
+    "VaultPathDiagnostic",
     "VaultPermissionError",
     "VaultUnlockError",
+    "diagnose_vault_path",
 ]

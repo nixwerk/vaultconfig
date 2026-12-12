@@ -31,6 +31,7 @@ from vaultconfig.formats import (
 )
 from vaultconfig.io import dump_mapping, load_mapping_file
 from vaultconfig.secret_cli import secret_cli
+from vaultconfig.vault_cli import vault_cli
 
 console = Console()
 
@@ -88,6 +89,7 @@ def main() -> None:
 
 
 main.add_command(secret_cli)
+main.add_command(vault_cli)
 main.add_command(agent_cli)
 
 

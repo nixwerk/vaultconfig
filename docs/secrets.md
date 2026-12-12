@@ -5,6 +5,50 @@ live in ordinary application configuration. `FileVault` stores named strings in 
 encrypted file. `KeyringVault` delegates storage to an accepted operating-system
 keyring. For whole-configuration protection, see {doc}`encryption`.
 
+## Recommended named-vault workflow
+
+Create a profile-backed vault with the CLI instead of starting with a hand-written
+`vaults.toml` file:
+
+```bash
+vaultconfig vault create backup --agent
+vaultconfig secret create --vault backup restic/password
+```
+
+The vault is stored in the private user data directory by default. VaultConfig prompts
+for the vault passphrase and secret value without echoing either. For scheduled jobs,
+start the local agent, unlock the profile for a limited time, then deliver the
+credential to the backup program through its environment:
+
+```bash
+vaultconfig agent start --background
+vaultconfig agent unlock backup --ttl 8h
+vaultconfig secret run \
+  --vault backup \
+  --agent-required \
+  --env RESTIC_PASSWORD=restic/password \
+  -- restic --repo /volume1/backup/restic backup /volume1/data
+```
+
+Initialize the Restic repository once:
+
+```bash
+vaultconfig secret run \
+  --vault backup \
+  --agent-required \
+  --env RESTIC_PASSWORD=restic/password \
+  -- restic --repo /volume1/backup/restic init
+```
+
+Then use the backup command above for each run. Keep the vault and backup-data locations
+separate. See {doc}`quickstart` for the complete setup and {doc}`agent` for the unlock
+lifecycle.
+
+Use `vaultconfig vault add NAME --path FILE` to register an existing FileVault without
+rewriting or unlocking it. `vault list` and `vault show NAME` display profile and
+non-secret metadata. `vault doctor NAME` diagnoses path safety without a passphrase or
+permission changes, and `vault passwd NAME` changes the named vault passphrase.
+
 ## Choose a backend
 
 | Backend        | Best for                                                       | Dependency                                                   | Main boundary                                                                  |
@@ -48,13 +92,17 @@ exist. FileVault also supports listing names and safe metadata inspection.
 
 New vault passphrases must be at least 12 characters by default. The configurable
 minimum is a caller-side rule applied to initialization and the new passphrase during a
-change. It is not stored in the V2 vault. Repeat a non-default policy on every
-subsequent change:
+change. It is not stored in the V2 vault. For named vaults, set and repeat a non-default
+minimum with:
 
 ```bash
-vaultconfig secret init --vault-file ./secrets.vault --min-passphrase-length 20
-vaultconfig secret passwd --vault-file ./secrets.vault --min-passphrase-length 20
+vaultconfig vault create example --min-passphrase-length 20
+vaultconfig vault passwd example --min-passphrase-length 20
 ```
+
+The `vault passwd` option applies only to the new passphrase. The legacy `secret init`
+and `secret passwd` commands retain the same option during the compatibility period and
+print deprecation guidance to stderr.
 
 Python callers can configure the same rule explicitly:
 
@@ -82,21 +130,47 @@ The CLI prompts without echoing the passphrase and, by default, the secret value
 values are not accepted as positional or option arguments. For non-interactive use,
 `--stdin` or `--fd` reads the value through an explicit input channel.
 
+For normal use, let VaultConfig create and register a named vault:
+
+```bash
+vaultconfig vault create backup --agent
+vaultconfig secret create --vault backup service/token
+vaultconfig secret set --vault backup service/token
+vaultconfig secret get --vault backup service/token
+vaultconfig secret list --vault backup
+vaultconfig vault show backup
+vaultconfig vault doctor backup
+vaultconfig vault passwd backup
+```
+
+`secret create` refuses to replace an existing entry; `secret set` creates or replaces
+it. `secret get` reports whether a value exists without printing it. Add `--stdout` only
+when intentionally disclosing the value to a receiving program or pipeline.
+`secret list` prints secret names. `vault show` reports validated metadata without
+unlocking or listing names. `vault doctor` checks the path without requesting a
+passphrase or changing permissions. `vault passwd` prompts for the current and confirmed
+new passphrases.
+
+`secret run` can deliver a credential to a child process without putting it in the
+command arguments. Use `--agent-required` with an unlocked profile when the child must
+not fall back to an interactive prompt. See {doc}`quickstart` for a Restic example and
+{doc}`secret-delivery` for the available delivery channels.
+
+The lifecycle commands `secret init`, `secret inspect`, and `secret passwd` remain
+available for compatibility and print deprecation guidance to stderr. Direct
+`--vault-file PATH` selection is still supported. For example, a low-level direct-file
+workflow remains:
+
 ```bash
 vaultconfig secret init --vault-file ./secrets.vault
 vaultconfig secret create --vault-file ./secrets.vault service/token
-vaultconfig secret set --vault-file ./secrets.vault service/token
-vaultconfig secret get --vault-file ./secrets.vault service/token
-vaultconfig secret list --vault-file ./secrets.vault
 vaultconfig secret inspect --vault-file ./secrets.vault
 vaultconfig secret passwd --vault-file ./secrets.vault
 ```
 
-`create` refuses to replace an existing entry; `set` replaces it. `get` reports whether
-a value exists without printing the value. Add `--stdout` only when intentionally
-disclosing it to a receiving program or pipeline. `list` prints names. `inspect` reports
-validated format and KDF metadata without unlocking or listing names. `passwd` prompts
-for the current and new passphrases.
+Prefer `vault create` or `vault add` to manage the vault lifecycle, then use
+`--vault NAME` for secret-entry commands. See {doc}`vault-profiles` for profile
+management.
 
 ## Use KeyringVault
 

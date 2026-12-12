@@ -7,7 +7,8 @@ An operator must unlock each configured vault manually.
 ## Requirements
 
 - POSIX operating system. The agent is not supported on Windows.
-- A FileVault profile enabled for agent use with `agent = true`.
+- A named FileVault profile with agent access enabled, created with
+  `vault create NAME --agent` or configured manually with `agent = true`.
 - A private runtime directory owned by the current user. VaultConfig creates it with
   mode `0700` and uses a private Unix socket.
 - A passphrase entered by an operator when unlocking. The agent never stores it for
@@ -18,11 +19,23 @@ The agent and its clients must use the same runtime directory. Set
 uses `$XDG_RUNTIME_DIR/vaultconfig` when `XDG_RUNTIME_DIR` is set, and a per-user path
 below the system temporary directory.
 
-## Configure a vault profile
+## Create a named, agent-enabled vault
 
-Create a FileVault and an agent-enabled profile as described in {doc}`vault-profiles`.
-Agent operations select a named profile with `--vault NAME`. The profile does not unlock
-the vault.
+Create a vault and profile without editing TOML:
+
+```bash
+vaultconfig vault create backup --agent
+vaultconfig secret create --vault backup restic/password
+```
+
+The `--agent` flag records that this profile may be unlocked through the agent. It does
+not unlock the vault or store its passphrase. VaultConfig places the vault in the
+private user data directory by default and creates the profile in the user configuration
+directory. For existing FileVaults, use `vault add NAME --path FILE --agent`; it
+registers metadata without changing the file or prompting. See {doc}`vault-profiles` for
+locations and the advanced TOML format. Agent operations select a named profile, for
+example `--vault backup`. The profile does not unlock the vault. An operator must run
+`agent unlock` after each agent start or reboot.
 
 ## Start, unlock, and stop
 
@@ -47,6 +60,43 @@ active vault sessions. `stop` locks sessions and stops the agent.
 The socket is private and scoped to the current OS user. It is not a per-process or
 per-secret access-control system. Use a dedicated OS account when credentials must be
 isolated from unrelated workloads. See {doc}`security` for the trust boundary.
+
+## Deliver a credential to a backup tool
+
+After manually unlocking the profile, use `secret run` to deliver the credential to the
+child process. For Restic, initialize the repository once and then run backups:
+
+```bash
+vaultconfig secret run \
+  --vault backup \
+  --agent-required \
+  --env RESTIC_PASSWORD=restic/password \
+  -- restic --repo /volume1/backup/restic init
+
+vaultconfig secret run \
+  --vault backup \
+  --agent-required \
+  --env RESTIC_PASSWORD=restic/password \
+  -- restic --repo /volume1/backup/restic backup /volume1/data
+```
+
+The credential vault stays in the account's private user data directory. The Restic
+repository and backup data use their separate NAS paths. `--agent-required` fails rather
+than prompting or opening FileVault directly if the agent is unavailable, the profile is
+not agent-enabled, or it is locked. The secret is delivered to the child environment,
+not placed in VaultConfig's child-process arguments. See {doc}`secret-delivery` for
+other channels and their exposure boundaries.
+
+For example, a program that accepts a GitHub token through `GH_TOKEN` can be launched
+as:
+
+```bash
+vaultconfig secret run \
+  --vault backup \
+  --agent-required \
+  --env GH_TOKEN=github/personal \
+  -- /path/to/github-backup --output /volume1/backup/github
+```
 
 ## Require the agent
 

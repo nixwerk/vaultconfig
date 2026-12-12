@@ -444,3 +444,30 @@ def test_passwd_policy_and_non_persistence(tmp_path: Path) -> None:
 
     with pytest.raises(VaultError), FileVault(path).open(old):
         pass
+
+
+@pytest.mark.parametrize("command", ["init", "inspect", "passwd"])
+def test_legacy_vault_lifecycle_commands_warn_on_stderr(
+    tmp_path: Path,
+    command: str,
+) -> None:
+    path = tmp_path / "vault.vault"
+    new_passphrase = "a new sufficiently long passphrase"
+    if command != "init":
+        FileVault(path).initialize(PASSPHRASE)
+
+    args = ["secret", command, "--vault-file", str(path)]
+    input_value = None
+    if command == "init":
+        input_value = f"{PASSPHRASE}\n{PASSPHRASE}\n"
+    elif command == "passwd":
+        input_value = f"{PASSPHRASE}\n{new_passphrase}\n{new_passphrase}\n"
+
+    result = CliRunner().invoke(main, args, input=input_value)
+
+    assert result.exit_code == 0, result.output
+    assert f"Warning: `vaultconfig secret {command}` is deprecated." in result.stderr
+    assert "vaultconfig vault" in result.stderr
+    assert "deprecated" not in result.stdout
+    assert PASSPHRASE not in result.output
+    assert new_passphrase not in result.output

@@ -33,6 +33,7 @@ from vaultconfig.secrets import (
 )
 from vaultconfig.secrets.envelope import MAX_PLAINTEXT_SIZE
 from vaultconfig.secrets.fileio import validate_vault_directory
+from vaultconfig.vault_diagnostics import format_vault_permission_error
 from vaultconfig.vault_profiles import (
     VaultProfileError,
     default_profiles_path,
@@ -133,139 +134,7 @@ def _selected_profile_name(
 
 
 def _format_vault_permission_error(error: VaultPermissionError) -> str:
-    path = None if error.path is None else str(error.path)
-    mode = None if error.mode is None else f"{error.mode:04o}"
-    current_uid = os.geteuid() if hasattr(os, "geteuid") else None
-
-    if error.reason == "shared-writable-ancestor":
-        lines = [
-            "vault path is unsafe: an ancestor directory is writable by group or others"
-        ]
-        if path is not None:
-            lines.append(f"Directory: {path}")
-        if mode is not None:
-            lines.append(f"Mode: {mode}")
-        lines.extend(
-            [
-                (
-                    "Problem: group/other write bits are set and the sticky bit is not "
-                    "set."
-                ),
-                (
-                    "Required: vault path ancestors must not be writable by other users"
-                    " unless protected by the sticky bit."
-                ),
-                (
-                    "Hint: choose a vault location with a safe ancestor chain."
-                    " A private 0700 child directory alone does not make"
-                    " a writable ancestor safe."
-                ),
-            ]
-        )
-        return "\n".join(lines)
-
-    if error.reason == "private-directory-required":
-        wrong_owner = (
-            error.owner_uid is not None
-            and current_uid is not None
-            and error.owner_uid != current_uid
-        )
-        headline = (
-            "vault directory is owned by another user"
-            if wrong_owner
-            else "vault directory is not private"
-        )
-        lines = [headline]
-        if path is not None:
-            lines.append(f"Directory: {path}")
-        if mode is not None:
-            lines.append(f"Mode: {mode}")
-        if error.owner_uid is not None:
-            lines.append(f"Owner UID: {error.owner_uid}")
-        if current_uid is not None:
-            lines.append(f"Current UID: {current_uid}")
-        lines.append(
-            "Required: the vault's containing directory must be owned by the current "
-            "user and have mode 0700."
-        )
-        lines.append(
-            "Hint: use a dedicated private directory. Do not change permissions on a "
-            "shared system directory without understanding its other users."
-        )
-        return "\n".join(lines)
-
-    if error.reason in {"unsafe-directory-component", "not-directory"}:
-        symlink = error.reason == "unsafe-directory-component"
-        lines = [
-            "vault path is unsafe: a path component is a symlink"
-            if symlink
-            else "vault path is unsafe: a path component is not a directory"
-        ]
-        if path is not None:
-            lines.append(f"Directory: {path}")
-        lines.append(
-            "Required: FileVault paths must not contain symlinked or non-directory "
-            "components."
-        )
-        if symlink:
-            lines.append("Hint: use the real directory path instead of a symlink.")
-        return "\n".join(lines)
-
-    if error.reason in {"file-mode", "lock-mode"}:
-        lock_file = error.reason == "lock-mode"
-        lines = [
-            "vault lock file permissions are unsafe"
-            if lock_file
-            else "vault file permissions are unsafe"
-        ]
-        if path is not None:
-            lines.append(f"{'Lock file' if lock_file else 'File'}: {path}")
-        if mode is not None:
-            lines.append(f"Mode: {mode}")
-        lines.append(
-            "Required: existing lock files must have mode 0600."
-            if lock_file
-            else "Required: existing FileVault files must have mode 0600."
-        )
-        return "\n".join(lines)
-
-    if error.reason in {"file-owner", "lock-owner"}:
-        lock_file = error.reason == "lock-owner"
-        lines = [
-            "vault lock file is owned by another user"
-            if lock_file
-            else "vault file is owned by another user"
-        ]
-        if path is not None:
-            lines.append(f"{'Lock file' if lock_file else 'File'}: {path}")
-        if error.owner_uid is not None:
-            lines.append(f"Owner UID: {error.owner_uid}")
-        if current_uid is not None:
-            lines.append(f"Current UID: {current_uid}")
-        lines.append(
-            "Required: the vault lock file must be owned by the current user."
-            if lock_file
-            else "Required: the vault file must be owned by the current user."
-        )
-        return "\n".join(lines)
-
-    messages: dict[str | None, str] = {
-        "invalid-path": "vault path is invalid",
-        "directory-unavailable": "vault directory is unavailable",
-        "file-unavailable": "vault file is unavailable",
-        "file-not-regular": "vault path is not a regular file",
-        "file-access": "vault file is not safely accessible",
-        "file-write": "vault file is not safely writable",
-        "lock-access": "vault lock is not safely accessible",
-        "lock-not-regular": "vault lock is not a regular file",
-    }
-    message = messages.get(error.reason, "vault filesystem permissions are unsafe")
-    if path is None:
-        return message
-    label = "Directory" if error.reason == "directory-unavailable" else "File"
-    if error.reason in {"lock-access", "lock-not-regular"}:
-        label = "Lock file"
-    return f"{message}\n{label}: {path}"
+    return format_vault_permission_error(error)
 
 
 def _error(error: Exception) -> click.ClickException:
@@ -276,6 +145,11 @@ def _error(error: Exception) -> click.ClickException:
     if isinstance(error, VaultError):
         return click.ClickException(str(error))
     return click.ClickException("secret operation failed")
+
+
+def _warn_deprecated_lifecycle_command(command: str, guidance: str) -> None:
+    click.echo(f"Warning: `vaultconfig secret {command}` is deprecated.", err=True)
+    click.echo(guidance, err=True)
 
 
 def _prompt_passphrase(*, confirm: bool = False) -> str:
@@ -556,6 +430,12 @@ def init_secret(
     min_passphrase_length: int,
 ) -> None:
     """Initialize an empty encrypted vault."""
+    _warn_deprecated_lifecycle_command(
+        "init",
+        "`vaultconfig vault create NAME` creates a named vault; "
+        "`vaultconfig vault add NAME --path PATH` registers an existing vault.\n"
+        "`--vault-file` remains supported for direct-file operations.",
+    )
     try:
         path = _resolve_path(ctx, vault_name, vault_file, config_dir)
         vault = _file_vault_with_passphrase_policy(path, min_passphrase_length)
@@ -915,6 +795,12 @@ def inspect_vault(
     config_dir: Path | None,
 ) -> None:
     """Inspect vault metadata without unlocking or listing secret names."""
+    _warn_deprecated_lifecycle_command(
+        "inspect",
+        "Use `vaultconfig vault show NAME` for profile-backed vaults.\n"
+        "`vaultconfig secret inspect --vault-file PATH` remains "
+        "available for direct files.",
+    )
     try:
         info = FileVault(
             _resolve_path(ctx, vault_name, vault_file, config_dir)
@@ -940,6 +826,12 @@ def change_vault_passphrase(
     min_passphrase_length: int,
 ) -> None:
     """Change the encrypted vault passphrase."""
+    _warn_deprecated_lifecycle_command(
+        "passwd",
+        "Use `vaultconfig vault passwd NAME` for profile-backed vaults.\n"
+        "`vaultconfig secret passwd --vault-file PATH` remains "
+        "available for direct files.",
+    )
     try:
         path = _resolve_path(ctx, vault_name, vault_file, config_dir)
         vault = _file_vault_with_passphrase_policy(path, min_passphrase_length)

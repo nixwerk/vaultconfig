@@ -21,6 +21,7 @@ from vaultconfig.secrets import (
     VaultPassphrasePolicyError,
     VaultPermissionError,
     VaultUnlockError,
+    diagnose_vault_path,
 )
 from vaultconfig.secrets.crypto import (
     DEFAULT_MEMLIMIT_BYTES,
@@ -761,3 +762,45 @@ def test_file_vault_create_secret_does_not_overwrite_concurrent_creation(
 
     with vault.open(PASSPHRASE) as store:
         assert store.get_secret("shared") == "second-value"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
+def test_diagnose_vault_path_reports_safe_missing_file_without_creating_it(
+    tmp_path: Path,
+) -> None:
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    private.chmod(0o700)
+    path = private / "credentials.vault"
+
+    diagnostic = diagnose_vault_path(path)
+
+    assert diagnostic.ok
+    assert diagnostic.target == path
+    assert diagnostic.file_exists is False
+    assert diagnostic.lock_exists is False
+    assert not path.exists()
+    assert not (private / ".credentials.vault.lock").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions are unavailable")
+def test_diagnose_vault_path_reports_shared_ancestor_facts_without_creating_it(
+    tmp_path: Path,
+) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o770)
+    private = shared / "private"
+    private.mkdir(mode=0o700)
+    private.chmod(0o700)
+    path = private / "credentials.vault"
+
+    diagnostic = diagnose_vault_path(path)
+
+    assert not diagnostic.ok
+    assert diagnostic.reason == "shared-writable-ancestor"
+    assert diagnostic.failing_component == shared
+    assert diagnostic.mode == 0o770
+    assert diagnostic.target == path
+    assert not path.exists()
+    assert not (private / ".credentials.vault.lock").exists()

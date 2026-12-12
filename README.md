@@ -34,15 +34,67 @@ Optional integrations are installed with `pip install 'vaultconfig[yaml]'` or
 integration. The operating-system keyring must also be available to the current user.
 See [installation](docs/installation.md).
 
-## 60-second configuration example
+## Create a vault and use it with a backup tool
+
+Create a named vault. VaultConfig stores it in the private user data directory by
+default and records its profile without requiring manual TOML edits:
+
+```bash
+vaultconfig vault create backup --agent
+vaultconfig secret create --vault backup restic/password
+```
+
+The CLI prompts for the vault passphrase and credential without echoing either value. Do
+not put either value in a command argument. The default passphrase minimum is 12
+characters. A custom minimum can be set with `--min-passphrase-length`; this policy is
+not stored in the vault.
+
+Start the local agent and unlock the vault for the job window:
+
+```bash
+vaultconfig agent start --background
+vaultconfig agent unlock backup --ttl 8h
+```
+
+Run Restic through VaultConfig. The repository and backup-data paths belong to Restic,
+not to the credential vault:
+
+```bash
+# Initialize the repository once:
+vaultconfig secret run \
+  --vault backup \
+  --agent-required \
+  --env RESTIC_PASSWORD=restic/password \
+  -- restic --repo /volume1/backup/restic init
+
+# Run each backup:
+vaultconfig secret run \
+  --vault backup \
+  --agent-required \
+  --env RESTIC_PASSWORD=restic/password \
+  -- restic --repo /volume1/backup/restic backup /volume1/data
+```
+
+`--agent-required` fails closed if the local agent or unlocked profile is unavailable.
+The secret is provided to Restic through its environment and is not placed in process
+arguments by VaultConfig. Keep the credential vault in its private user data directory,
+separate from shared backup data. See the [secrets guide](docs/secrets.md),
+[agent guide](docs/agent.md), and
+[Synology backup example](docs/examples/synology-backup.md).
+
+For an interactive run without the agent, omit `--agent-required`. VaultConfig then
+prompts for the vault passphrase. Use `vaultconfig vault doctor backup` for path
+permissions diagnostics without unlocking the vault.
+
+## Manage application configuration
+
+The equivalent Python API uses `ConfigManager`:
 
 ```bash
 vaultconfig init --config-dir ./app-config --format toml
 vaultconfig set --config-dir ./app-config --create database host=localhost port=5432
 vaultconfig get --config-dir ./app-config database host
 ```
-
-The equivalent Python API uses `ConfigManager`:
 
 ```python
 from vaultconfig import ConfigManager
@@ -53,23 +105,6 @@ entry = manager.get_config("database")
 if entry is not None:
     print(entry.get("host"))
 ```
-
-## Need secret storage?
-
-Initialize a separate file vault, then create a named secret. VaultConfig prompts for
-the passphrase and secret value without echoing either value.
-
-```bash
-vaultconfig secret init --vault-file ./secrets.vault
-vaultconfig secret create --vault-file ./secrets.vault service/token
-```
-
-New FileVault passphrases require at least 12 characters by default. To enforce a
-different minimum, use
-`vaultconfig secret init --vault-file ./secrets.vault --min-passphrase-length 20`. The
-policy is not stored in the vault; repeat the option with `vaultconfig secret passwd` to
-enforce it later. See the [secrets guide](docs/secrets.md) for backend selection,
-recovery, and limits.
 
 ## Choose the right mechanism
 
@@ -89,6 +124,11 @@ recovery, and limits.
 - [Security model](docs/security.md)
 - [CLI reference](docs/cli.md) and [Python API reference](docs/api.md)
 - [Examples and recipes](docs/examples.md)
+
+The older `secret init`, `secret inspect`, and `secret passwd` lifecycle commands remain
+available for compatibility and print deprecation guidance to stderr. Prefer the `vault`
+commands for vault lifecycle operations. Secret-entry commands such as `secret create`,
+`secret get`, and `secret run` remain the normal way to work with credentials.
 
 ## Development
 

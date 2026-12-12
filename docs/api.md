@@ -196,6 +196,19 @@ local-agent access.
 
 ```
 
+`diagnose_vault_path(path)` applies the FileVault filesystem policy without creating a
+vault or lock file and without unlocking or enumerating secrets. It returns non-secret
+filesystem facts in `VaultPathDiagnostic`, including the target, safety result, failing
+component, observed mode and ownership, and whether the vault and lock files exist.
+
+```{autoclass} vaultconfig.secrets.VaultPathDiagnostic
+:members:
+```
+
+```{autofunction} vaultconfig.secrets.diagnose_vault_path
+
+```
+
 ```{autoclass} vaultconfig.secrets.VaultConflictError
 
 ```
