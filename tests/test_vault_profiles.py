@@ -138,10 +138,11 @@ def test_profile_store_writes_deterministic_private_toml(tmp_path: Path) -> None
 
     profiles = load_vault_profiles(profiles_path)
     assert profiles == {"backup": backup}
+    escaped_path = str(tmp_path / "backup.vault").replace("\\", "\\\\")
     assert profiles_path.read_text(encoding="utf-8") == (
         f"[backup]\n"
         f'backend = "file"\n'
-        f'path = "{tmp_path / "backup.vault"}"\n'
+        f'path = "{escaped_path}"\n'
         f"agent = true\n"
     )
     if os.name == "posix":
